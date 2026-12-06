@@ -21,7 +21,10 @@ import type {
   ReadingMode,
   ScreenOrientationMode,
 } from './types';
-import type {TranslationStatus} from '../../lib/translator/mangaTranslatorEngine';
+import type {
+  TranslationEngineState,
+  TranslationStatus,
+} from '../../lib/translator/mangaTranslatorEngine';
 import {useTranslatedTitle} from '../../lib/translator/useTranslatedTitle';
 
 interface ReaderHUDProps {
@@ -40,6 +43,7 @@ interface ReaderHUDProps {
   turboBadgeText?: string;
   translateEnabled?: boolean;
   translationStatus?: TranslationStatus;
+  translationEngineState?: TranslationEngineState;
   onToggleTranslate?: () => void;
   incognitoEnabled?: boolean;
   onToggleIncognito?: () => void;
@@ -75,6 +79,7 @@ export const ReaderHUD: React.FC<ReaderHUDProps> = ({
   interactionMode = 'scroll',
   translateEnabled = false,
   translationStatus = 'idle',
+  translationEngineState,
   onToggleTranslate,
   incognitoEnabled = false,
   onToggleIncognito,
@@ -291,11 +296,30 @@ export const ReaderHUD: React.FC<ReaderHUDProps> = ({
                 <AppText
                   role="labelSmall"
                   style={{
-                    color: translateEnabled ? '#B388FF' : '#FFFFFF',
+                    color:
+                      translationStatus === 'error'
+                        ? '#FF8A80'
+                        : translateEnabled
+                        ? '#B388FF'
+                        : '#FFFFFF',
                     fontWeight: '800',
                     fontSize: 11,
                   }}>
-                  {translationStatus === 'translating' ? 'A/文...' : 'A/文'}
+                  {translationStatus === 'translating'
+                    ? 'A/文...'
+                    : !translateEnabled
+                    ? 'A/文'
+                    : translationStatus === 'error'
+                    ? 'A/文 ERR'
+                    : translationEngineState?.ocrEngine === 'ocrSpace'
+                    ? 'A/文 OCR'
+                    : translationEngineState?.translateEngine === 'lingva'
+                    ? 'A/文 LG'
+                    : translationEngineState?.translateEngine === 'customLlm'
+                    ? 'A/文 LLM'
+                    : translationEngineState?.ocrEngine === 'mlKit'
+                    ? 'A/文 ML'
+                    : 'A/文'}
                 </AppText>
               </PressScale>
             )}

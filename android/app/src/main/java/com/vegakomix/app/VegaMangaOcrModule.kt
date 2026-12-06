@@ -36,8 +36,8 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
@@ -63,6 +63,7 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
         promise: Promise
     ) {
         executor.execute {
+            val startMs = System.currentTimeMillis()
             var bitmap: Bitmap? = null
             try {
                 val bytes = loadImageBytes(imageSource, headersMap)
@@ -71,18 +72,20 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                     return@execute
                 }
 
-                bitmap = decodeBoundedBitmap(bytes, 1800)
+                bitmap = decodeBoundedBitmap(bytes, 1600)
                 if (bitmap == null) {
                     promise.reject("OCR_DECODE_FAILED", "Failed to decode bitmap for OCR")
                     return@execute
                 }
 
                 val inputImage = InputImage.fromBitmap(bitmap, 0)
-                val visionText = runRecognizerForHint(inputImage, languageHint)
+                val (visionText, scriptUsed) = runRecognizerForHint(inputImage, languageHint)
 
                 val result = Arguments.createMap()
                 result.putInt("width", bitmap.width)
                 result.putInt("height", bitmap.height)
+                result.putString("scriptUsed", scriptUsed)
+                result.putInt("elapsedMs", (System.currentTimeMillis() - startMs).toInt())
 
                 val linesArray = Arguments.createArray()
                 for (block in visionText.textBlocks) {
@@ -120,35 +123,117 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
         }
     }
 
-    private fun runRecognizerForHint(image: InputImage, hint: String): Text {
-        val h = hint.lowercase().trim()
-        return when (h) {
-            "jpn", "ja", "japanese" -> Tasks.await(japaneseRecognizer.process(image), 8, TimeUnit.SECONDS)
-            "kor", "ko", "korean" -> Tasks.await(koreanRecognizer.process(image), 8, TimeUnit.SECONDS)
-            "chs", "cht", "zh", "chinese" -> Tasks.await(chineseRecognizer.process(image), 8, TimeUnit.SECONDS)
-            "eng", "en", "spa", "fre", "ger", "por", "ita", "latin" ->
-                Tasks.await(latinRecognizer.process(image), 8, TimeUnit.SECONDS)
-            else -> {
-                // Auto mode: Japanese recognizer covers Japanese + Latin/English.
-                val jpResult = Tasks.await(japaneseRecognizer.process(image), 8, TimeUnit.SECONDS)
-                val jpText = jpResult.text
-                val hasKanaOrKanji = jpText.any { ch ->
-                    val code = ch.code
-                    (code in 0x3040..0x30FF) || (code in 0x4E00..0x9FFF)
+    @ReactMethod
+    fun compressImageForOcr(
+        imageSource: String,
+        headersMap: ReadableMap?,
+        maxBytes: Int,
+        promise: Promise
+    ) {
+        executor.execute {
+            var bitmap: Bitmap? = null
+            try {
+                val bytes = loadImageBytes(imageSource, headersMap)
+                if (bytes == null || bytes.isEmpty()) {
+                    promise.reject("COMPRESS_EMPTY", "Could not load image bytes")
+                    return@execute
                 }
-                if (hasKanaOrKanji || jpResult.textBlocks.size >= 2) {
-                    jpResult
-                } else {
-                    // Check Korean in case page is Hangul manhwa with 'auto' hint
-                    val krResult = Tasks.await(koreanRecognizer.process(image), 8, TimeUnit.SECONDS)
-                    val hasHangul = krResult.text.any { it.code in 0xAC00..0xD7AF }
-                    if (hasHangul || krResult.text.length > jpText.length) krResult else jpResult
+                val limit = if (maxBytes > 50_000) maxBytes else 850_000
+                if (bytes.size <= limit) {
+                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    promise.resolve(b64)
+                    return@execute
+                }
+                bitmap = decodeBoundedBitmap(bytes, 1400)
+                if (bitmap == null) {
+                    promise.reject("COMPRESS_DECODE", "Could not decode bitmap")
+                    return@execute
+                }
+                val baos = java.io.ByteArrayOutputStream()
+                var quality = 85
+                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                while (baos.size() > limit && quality > 35) {
+                    baos.reset()
+                    quality -= 15
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                }
+                val b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+                promise.resolve(b64)
+            } catch (e: Exception) {
+                promise.reject("COMPRESS_ERROR", e.message ?: "Compression failed", e)
+            } finally {
+                try {
+                    bitmap?.recycle()
+                } catch (_: Exception) {
                 }
             }
         }
     }
 
+    private fun runRecognizerForHint(image: InputImage, hint: String): Pair<Text, String> {
+        val h = hint.lowercase().trim()
+        return when (h) {
+            "jpn", "ja", "japanese" ->
+                Pair(Tasks.await(japaneseRecognizer.process(image), 5, TimeUnit.SECONDS), "japanese")
+            "kor", "ko", "korean" ->
+                Pair(Tasks.await(koreanRecognizer.process(image), 5, TimeUnit.SECONDS), "korean")
+            "chs", "cht", "zh", "chinese" ->
+                Pair(Tasks.await(chineseRecognizer.process(image), 5, TimeUnit.SECONDS), "chinese")
+            "eng", "en", "spa", "fre", "ger", "por", "ita", "latin" ->
+                Pair(Tasks.await(latinRecognizer.process(image), 5, TimeUnit.SECONDS), "latin")
+            else -> {
+                // Auto mode: Japanese recognizer covers Japanese + Latin/English.
+                val jpResult = try {
+                    Tasks.await(japaneseRecognizer.process(image), 4, TimeUnit.SECONDS)
+                } catch (_: Exception) {
+                    null
+                }
+                if (jpResult != null) {
+                    val jpText = jpResult.text
+                    val hasKanaOrKanji = jpText.any { ch ->
+                        val code = ch.code
+                        (code in 0x3040..0x30FF) || (code in 0x4E00..0x9FFF)
+                    }
+                    if (hasKanaOrKanji || jpResult.textBlocks.size >= 2) {
+                        return Pair(jpResult, "japanese")
+                    }
+                }
+
+                // Check Korean in case page is Hangul manhwa with 'auto' hint
+                val krResult = try {
+                    Tasks.await(koreanRecognizer.process(image), 3, TimeUnit.SECONDS)
+                } catch (_: Exception) {
+                    null
+                }
+                if (krResult != null) {
+                    val hasHangul = krResult.text.any { it.code in 0xAC00..0xD7AF }
+                    if (hasHangul || krResult.text.length > (jpResult?.text?.length ?: 0)) {
+                        return Pair(krResult, "korean")
+                    }
+                }
+
+                // Fallback to Latin if Japanese/Korean models weren't ready or returned nothing
+                if (jpResult != null && jpResult.textBlocks.isNotEmpty()) {
+                    return Pair(jpResult, "japanese")
+                }
+                val latinResult = Tasks.await(latinRecognizer.process(image), 4, TimeUnit.SECONDS)
+                Pair(latinResult, "latin")
+            }
+        }
+    }
+
     private fun loadImageBytes(imageSource: String, headersMap: ReadableMap?): ByteArray? {
+        if (imageSource.startsWith("data:image")) {
+            val commaIdx = imageSource.indexOf(',')
+            if (commaIdx > 0) {
+                return android.util.Base64.decode(imageSource.substring(commaIdx + 1), android.util.Base64.DEFAULT)
+            }
+            return null
+        }
+        if (imageSource.startsWith("content://")) {
+            val uri = android.net.Uri.parse(imageSource)
+            return reactApplicationContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }
         if (imageSource.startsWith("file://") || imageSource.startsWith("/")) {
             val path = imageSource.removePrefix("file://")
             val file = File(path)
