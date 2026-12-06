@@ -40,15 +40,11 @@ const GRID_SCREEN_PADDING = 16;
 const GRID_ITEM_MARGIN = 12;
 const GRID_POSTER_ASPECT_RATIO = GRID_POSTER_HEIGHT / GRID_POSTER_WIDTH;
 
-// Sort modes for the category sort chips (user, 2026-11-18): rating and
-// views, each high-to-low and low-to-high. Sorting is client-side over
-// the posts loaded so far and re-applies as more pages arrive.
-type SortMode =
-  | 'default'
-  | 'rating-desc'
-  | 'rating-asc'
-  | 'views-desc'
-  | 'views-asc';
+// Independent combinable sort toggles for category screens:
+// Multi-Chapters (multi-chapter comics on top, decreasing chapterCount),
+// Rating (high-to-low / low-to-high), and Views (high-to-low / low-to-high).
+// Any 1, 2, or all 3 toggles can be active simultaneously over all loaded pages.
+type SortDirection = 'off' | 'desc' | 'asc';
 
 function numericRating(post: Post): number | undefined {
   const r = (post as any)?.rating;
@@ -62,24 +58,47 @@ function numericViews(post: Post): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-// Posts with no rating/views are "unknown" and always sort last, in
-// both directions, so the top of the list is never an unrated item.
-function compareSort(a: Post, b: Post, mode: SortMode): number {
-  if (mode === 'rating-desc' || mode === 'rating-asc') {
+function numericChapters(post: Post): number | undefined {
+  const c = (post as any)?.chapterCount;
+  const n = typeof c === 'number' ? c : parseFloat(String(c ?? ''));
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+// Posts with no rating/views/chapters are "unknown" and sort after known ones.
+function compareCombinedSort(
+  a: Post,
+  b: Post,
+  opts: {
+    multiChapterOn: boolean;
+    ratingSort: SortDirection;
+    viewsSort: SortDirection;
+  },
+): number {
+  if (opts.multiChapterOn) {
+    const ca = numericChapters(a);
+    const cb = numericChapters(b);
+    const aMulti = ca != null && ca > 1;
+    const bMulti = cb != null && cb > 1;
+    if (aMulti !== bMulti) return aMulti ? -1 : 1;
+    if (aMulti && bMulti && ca !== cb) return cb! - ca!;
+  }
+  if (opts.ratingSort !== 'off') {
     const ra = numericRating(a);
     const rb = numericRating(b);
-    if (ra == null && rb == null) return 0;
-    if (ra == null) return 1;
-    if (rb == null) return -1;
-    return mode === 'rating-desc' ? rb - ra : ra - rb;
+    if (ra != null || rb != null) {
+      if (ra == null) return 1;
+      if (rb == null) return -1;
+      if (ra !== rb) return opts.ratingSort === 'desc' ? rb - ra : ra - rb;
+    }
   }
-  if (mode === 'views-desc' || mode === 'views-asc') {
+  if (opts.viewsSort !== 'off') {
     const va = numericViews(a);
     const vb = numericViews(b);
-    if (va == null && vb == null) return 0;
-    if (va == null) return 1;
-    if (vb == null) return -1;
-    return mode === 'views-desc' ? vb - va : va - vb;
+    if (va != null || vb != null) {
+      if (va == null) return 1;
+      if (vb == null) return -1;
+      if (va !== vb) return opts.viewsSort === 'desc' ? vb - va : va - vb;
+    }
   }
   return 0;
 }
@@ -323,9 +342,10 @@ const ScrollList = ({ route }: Props): React.ReactElement => {
   const [page, setPage] = useState<number>(1);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isEnd, setIsEnd] = useState<boolean>(false);
-  // Sort mode for the category sort chips (user, 2026-11-18). 'default'
-  // is the site's own order. Reset when the category/search changes.
-  const [sort, setSort] = useState<SortMode>('default');
+  // Independent combinable sort states for Rating, Views, and Multi-Chapters.
+  const [ratingSort, setRatingSort] = useState<SortDirection>('off');
+  const [viewsSort, setViewsSort] = useState<SortDirection>('off');
+  const [multiChapterOn, setMultiChapterOn] = useState<boolean>(false);
   const provider = useContentStore(state => state.provider);
   const [viewType, setViewType] = useState<number>(
     settingsStorage.getListViewType(),
@@ -366,10 +386,11 @@ const ScrollList = ({ route }: Props): React.ReactElement => {
   const isSearch = Boolean(route.params?.isSearch);
   const activeProviderValue = providerValue || provider?.value || '';
 
-  // Reset the sort when the category or search changes so a previous
-  // category's sort does not leak into the new list.
+  // Reset all sort toggles when category or search changes.
   useEffect(() => {
-    setSort('default');
+    setRatingSort('off');
+    setViewsSort('off');
+    setMultiChapterOn(false);
   }, [filter, activeProviderValue, isSearch]);
 
   useEffect(() => {
@@ -446,22 +467,16 @@ const ScrollList = ({ route }: Props): React.ReactElement => {
     length: viewType === 1 ? gridColumns * 3 : 6,
   }).map((_, i) => ({ id: `skeleton-${i}`, isSkeleton: true }));
 
-  // Sorted view of the loaded posts. The sort re-applies whenever more
-  // pages arrive, so scrolling keeps the chosen order. Only offer the
-  // chips when at least one loaded post actually has a rating or views
-  // — a provider whose site shows neither has nothing to sort by.
+  // Sorted view of the loaded posts. Any combination of Rating, Views, and
+  // Multi-Chapters toggles re-applies as pages arrive up to the last page.
   const sortedPosts = useMemo(() => {
-    if (sort === 'default') return posts;
-    return [...posts].sort((a, b) => compareSort(a, b, sort));
-  }, [posts, sort]);
-
-  const hasSortableData = useMemo(
-    () =>
-      posts.some(
-        post => numericRating(post) != null || numericViews(post) != null,
-      ),
-    [posts],
-  );
+    if (!multiChapterOn && ratingSort === 'off' && viewsSort === 'off') {
+      return posts;
+    }
+    return [...posts].sort((a, b) =>
+      compareCombinedSort(a, b, {multiChapterOn, ratingSort, viewsSort}),
+    );
+  }, [posts, multiChapterOn, ratingSort, viewsSort]);
 
   const listData: ListItem[] =
     posts.length === 0 && isLoading ? skeletons : sortedPosts;
@@ -529,141 +544,182 @@ const ScrollList = ({ route }: Props): React.ReactElement => {
           }}
         />
       </View>
-      {/* Sort Toggle Switches: single parallel horizontal row, no Reset button */}
-      {hasSortableData ? (
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 10,
-            paddingHorizontal: 4,
-            paddingBottom: 12,
-          }}>
-          {(
-            [
-              {
-                key: 'rating',
-                label: 'Rating',
-                icon: 'star',
-                descMode: 'rating-desc' as SortMode,
-                ascMode: 'rating-asc' as SortMode,
-                accentColor: '#FFB300',
-              },
-              {
-                key: 'views',
-                label: 'Views',
-                icon: 'eye',
-                descMode: 'views-desc' as SortMode,
-                ascMode: 'views-asc' as SortMode,
-                accentColor: '#38BDF8',
-              },
-            ] as const
-          ).map(item => {
-            const isDesc = sort === item.descMode;
-            const isAsc = sort === item.ascMode;
-            const isActive = isDesc || isAsc;
-            const switchOn = isDesc; // ON (right) = High to Low
+      {/* Independent Combinable Sort Toggles: Rating, Views & Multi-Chapters (shown in every category of all providers) */}
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 6,
+          paddingHorizontal: 2,
+          paddingBottom: 12,
+        }}>
+        {(
+          [
+            {
+              key: 'rating',
+              label: 'Rating',
+              icon: 'star',
+              mode: ratingSort,
+              accentColor: '#FFB300',
+              onPress: () =>
+                setRatingSort(prev =>
+                  prev === 'off' ? 'desc' : prev === 'desc' ? 'asc' : 'off',
+                ),
+            },
+            {
+              key: 'views',
+              label: 'Views',
+              icon: 'eye',
+              mode: viewsSort,
+              accentColor: '#38BDF8',
+              onPress: () =>
+                setViewsSort(prev =>
+                  prev === 'off' ? 'desc' : prev === 'desc' ? 'asc' : 'off',
+                ),
+            },
+          ] as const
+        ).map(item => {
+          const isDesc = item.mode === 'desc';
+          const isAsc = item.mode === 'asc';
+          const isActive = isDesc || isAsc;
+          const switchOn = isDesc;
 
-            return (
-              <Pressable
-                key={item.key}
-                onPress={() => {
-                  if (!isActive) {
-                    setSort(item.descMode);
-                  } else if (isDesc) {
-                    setSort(item.ascMode);
-                  } else {
-                    setSort('default');
-                  }
-                }}
-                accessibilityRole="switch"
-                accessibilityState={{checked: isActive}}
-                accessibilityLabel={`${item.label} sort ${isDesc ? 'High to Low' : isAsc ? 'Low to High' : 'Off'}`}
-                style={{
-                  flex: 1,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  backgroundColor: isActive
-                    ? colors.primaryContainer
-                    : colors.surfaceContainerHigh,
-                  borderColor: isActive ? colors.primary : colors.outlineVariant,
-                  borderWidth: 1,
-                  borderRadius: 20,
-                  paddingHorizontal: 10,
-                  paddingVertical: 6,
-                }}>
-                <View style={{flexDirection: 'row', alignItems: 'center', gap: 5}}>
+          return (
+            <Pressable
+              key={item.key}
+              onPress={item.onPress}
+              accessibilityRole="switch"
+              accessibilityState={{checked: isActive}}
+              accessibilityLabel={`${item.label} sort ${isDesc ? 'High to Low' : isAsc ? 'Low to High' : 'Off'}`}
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                backgroundColor: isActive
+                  ? colors.primaryContainer
+                  : colors.surfaceContainerHigh,
+                borderColor: isActive ? colors.primary : colors.outlineVariant,
+                borderWidth: 1,
+                borderRadius: 18,
+                paddingHorizontal: 7,
+                paddingVertical: 6,
+              }}>
+              <View style={{flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 1}}>
+                <MaterialCommunityIcons
+                  name={item.icon as any}
+                  size={13}
+                  color={isActive ? item.accentColor : colors.onSurfaceVariant}
+                />
+                <AppText
+                  role="labelSmallEmphasized"
+                  numberOfLines={1}
+                  style={{
+                    color: isActive ? colors.onPrimaryContainer : colors.onSurface,
+                    fontWeight: '700',
+                    fontSize: 11,
+                  }}>
+                  {item.label}
+                </AppText>
+                {isActive ? (
                   <MaterialCommunityIcons
-                    name={item.icon as any}
-                    size={14}
-                    color={isActive ? item.accentColor : colors.onSurfaceVariant}
+                    name={isAsc ? 'arrow-up' : 'arrow-down'}
+                    size={11}
+                    color={item.accentColor}
                   />
-                  <AppText
-                    role="labelSmallEmphasized"
-                    numberOfLines={1}
-                    style={{
-                      color: isActive ? colors.onPrimaryContainer : colors.onSurface,
-                      fontWeight: '700',
-                      fontSize: 12,
-                    }}>
-                    {item.label}
-                  </AppText>
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 1,
-                      backgroundColor: 'rgba(0,0,0,0.22)',
-                      borderRadius: 7,
-                      paddingHorizontal: 4,
-                      paddingVertical: 1,
-                    }}>
-                    <MaterialCommunityIcons
-                      name={isAsc ? 'arrow-up' : 'arrow-down'}
-                      size={10}
-                      color={isActive ? item.accentColor : colors.onSurfaceVariant}
-                    />
-                    <AppText
-                      role="labelSmall"
-                      style={{
-                        color: isActive ? '#FFFFFF' : colors.onSurfaceVariant,
-                        fontSize: 9.5,
-                        fontWeight: '700',
-                      }}>
-                      {isAsc ? 'Low' : 'High'}
-                    </AppText>
-                  </View>
-                </View>
-                {/* Toggle Switch Track + Thumb (Right = ON / High->Low, Left = OFF) */}
+                ) : null}
+              </View>
+              {/* Toggle Switch Track + Thumb (Right = ON / High->Low, Left = OFF) */}
+              <View
+                style={{
+                  width: 26,
+                  height: 15,
+                  borderRadius: 8,
+                  backgroundColor: switchOn
+                    ? colors.primary
+                    : isAsc
+                    ? 'rgba(255, 255, 255, 0.32)'
+                    : 'rgba(255, 255, 255, 0.16)',
+                  padding: 2,
+                  justifyContent: 'center',
+                  alignItems: switchOn ? 'flex-end' : 'flex-start',
+                }}>
                 <View
                   style={{
-                    width: 32,
-                    height: 18,
-                    borderRadius: 9,
-                    backgroundColor: switchOn
-                      ? colors.primary
-                      : isAsc
-                      ? 'rgba(255, 255, 255, 0.32)'
-                      : 'rgba(255, 255, 255, 0.16)',
-                    padding: 2,
-                    justifyContent: 'center',
-                    alignItems: switchOn ? 'flex-end' : 'flex-start',
-                  }}>
-                  <View
-                    style={{
-                      width: 14,
-                      height: 14,
-                      borderRadius: 7,
-                      backgroundColor: '#FFFFFF',
-                    }}
-                  />
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-      ) : null}
+                    width: 11,
+                    height: 11,
+                    borderRadius: 6,
+                    backgroundColor: '#FFFFFF',
+                  }}
+                />
+              </View>
+            </Pressable>
+          );
+        })}
+
+        {/* 3rd Toggle: Multi-Chapters (📚 Ch+) */}
+        <Pressable
+          key="multi-chapters"
+          onPress={() => setMultiChapterOn(prev => !prev)}
+          accessibilityRole="switch"
+          accessibilityState={{checked: multiChapterOn}}
+          accessibilityLabel={`Multi chapters sort ${multiChapterOn ? 'On' : 'Off'}`}
+          style={{
+            flex: 1,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            backgroundColor: multiChapterOn
+              ? colors.primaryContainer
+              : colors.surfaceContainerHigh,
+            borderColor: multiChapterOn ? colors.primary : colors.outlineVariant,
+            borderWidth: 1,
+            borderRadius: 18,
+            paddingHorizontal: 7,
+            paddingVertical: 6,
+          }}>
+          <View style={{flexDirection: 'row', alignItems: 'center', gap: 3, flexShrink: 1}}>
+            <AppText
+              role="labelSmallEmphasized"
+              numberOfLines={1}
+              style={{
+                color: multiChapterOn ? colors.onPrimaryContainer : colors.onSurface,
+                fontWeight: '700',
+                fontSize: 11,
+              }}>
+              📚 Ch+
+            </AppText>
+            {multiChapterOn ? (
+              <MaterialCommunityIcons
+                name="arrow-down"
+                size={11}
+                color="#A78BFA"
+              />
+            ) : null}
+          </View>
+          <View
+            style={{
+              width: 26,
+              height: 15,
+              borderRadius: 8,
+              backgroundColor: multiChapterOn
+                ? colors.primary
+                : 'rgba(255, 255, 255, 0.16)',
+              padding: 2,
+              justifyContent: 'center',
+              alignItems: multiChapterOn ? 'flex-end' : 'flex-start',
+            }}>
+            <View
+              style={{
+                width: 11,
+                height: 11,
+                borderRadius: 6,
+                backgroundColor: '#FFFFFF',
+              }}
+            />
+          </View>
+        </Pressable>
+      </View>
       <View className="flex-1 w-full">
         <FlashList
           ListFooterComponent={
