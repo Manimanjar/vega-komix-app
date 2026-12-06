@@ -1,6 +1,6 @@
 {
   "name": "vega-komix",
-  "version": "6.2.9",
+  "version": "6.2.10",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "scripts": {
@@ -11,7 +11,7 @@
     "lint": "eslint .",
     "start": "expo start",
     "build:playstore": "eas build --platform android --profile production --auto-submit",
-    "build:playstore-tv": "eas build --platform android --profile production_tv --auto-submit",
+    "build:playstore:tv": "eas build --platform android --profile production_tv --auto-submit",
     "build:sandbox": "node scripts/build-sandbox-runtime.mjs",
     "test": "node node_modules/jest/bin/jest.js",
     "pretest": "npm run build:sandbox",

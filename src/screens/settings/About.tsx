@@ -126,7 +126,7 @@ export const getResolvedVersion = (): string => {
   if (pkgVer && nativeVer) {
     return compareVersions(nativeVer, pkgVer) ? pkgVer : nativeVer;
   }
-  return pkgVer || nativeVer || expoVer || '6.2.9';
+  return pkgVer || nativeVer || expoVer || '6.2.10';
 };
 
 export const CURRENT_VERSION = getResolvedVersion();
@@ -141,18 +141,24 @@ export const getResolvedBuildNumber = (): string => {
     Number(appBuild) || 0,
     Number(nativeBuild) || 0,
     Number(expoBuild) || 0,
-    329,
+    330,
   );
   return String(resolved);
 };
 
 export const BUILD_NUMBER = getResolvedBuildNumber();
 
-export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.9 Release Notes (Dec 06, 2026)
+export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.10 Release Notes (Dec 06, 2026)
 
-**Build:** 329 | **Target:** Android 6.0+ (ARM64 & Universal)
+**Build:** 330 | **Target:** Android 6.0+ (ARM64 & Universal)
 
-#### 🌐 On-Device ML Kit v2 Translator & Color-Matched Overlay
+#### ⚡ Translator Reliability, Speed & Engine Visibility Overhaul
+- **Zero-Restart Pipeline:** Eliminated the in-flight abort/restart loop when scrolling or streaming chapter pages, cutting page translation latency from 30–40s+ down to near-instant on cached/on-device scans.
+- **Disk Cache & DoH OCR:** On-device ML Kit now reads directly from ExpoImage disk cache when available and uses the app's DohOkHttpFactory + apex-domain Referer/Cookie headers for blocked/hotlink-protected CDNs.
+- **Resilient Fallbacks & Error Telemetry:** Added native JPEG compression before OCR.space fallback, fixed OCR.space CJK language codes, parallelized Lingva mirror racing, added Pollinations AI batch rescue, and surfaced live engine/fallback badges (A/文 ML, OCR, LG, LLM, ERR) + tap-to-retry error pills.
+- **Manual Toggle & Source Language Fixes:** Respects manual [A/文] toggle on foreign-titled comics and translates unaccented dialogue when a specific source language is selected.
+
+#### 🌐 On-Device ML Kit v2 Translator & Color-Matched Overlay (v6.2.9)
 - **Instant On-Device OCR + Color Sampling:** Added native Android ML Kit Text Recognition v2 (Latin, Japanese, Korean, Chinese) with local background & ink color sampling, exact image-box alignment, and automatic fallback to Cloud OCR.space.
 - **Google Translate-Style Text Replacement:** Completely covers original foreign text with matched local background colors and contrasting text, while preserving English text untouched.
 - **Preferences Integration:** Added On-Device ML Kit + Neural engine, Auto Color-Match bubble style, expanded source languages, and wired Custom Endpoint & source language settings end-to-end.
