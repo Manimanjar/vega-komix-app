@@ -32,44 +32,56 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
   renderedHeight,
   onPress,
 }) => {
+  // Lock strictly to original text bounding box (+1.5px micro-pad to mask stroke edges)
   const rawW = bubble.box.wRatio * renderedWidth;
   const rawH = bubble.box.hRatio * renderedHeight;
-  const padX = Math.max(6, Math.round(rawW * 0.08));
-  const padY = Math.max(5, Math.round(rawH * 0.08));
+  const padX = 1.5;
+  const padY = 1.5;
 
-  // Expand narrow vertical Japanese text strips into readable horizontal bubble areas
-  const targetW =
-    bubble.isVertical && rawW < rawH * 0.55
-      ? Math.max(rawW + padX * 2, Math.min(renderedWidth * 0.26, rawH * 0.72))
-      : Math.max(rawW + padX * 2, 40);
-  const targetH = Math.max(rawH + padY * 2, 24);
+  const width = Math.min(renderedWidth, Math.max(rawW + padX * 2, 12));
+  const height = Math.min(renderedHeight, Math.max(rawH + padY * 2, 10));
+  const left = Math.max(0, Math.min(renderedWidth - width, bubble.box.xRatio * renderedWidth - padX));
+  const top = Math.max(0, Math.min(renderedHeight - height, bubble.box.yRatio * renderedHeight - padY));
+  const borderRadius = Math.min(6, Math.max(2, Math.round(Math.min(width, height) * 0.14)));
 
-  const centerX = (bubble.box.xRatio + bubble.box.wRatio / 2) * renderedWidth;
-  const centerY = (bubble.box.yRatio + bubble.box.hRatio / 2) * renderedHeight;
-  const width = Math.min(renderedWidth, targetW);
-  const height = Math.min(renderedHeight, targetH);
-  const left = Math.max(0, Math.min(renderedWidth - width, centerX - width / 2));
-  const top = Math.max(0, Math.min(renderedHeight - height, centerY - height / 2));
-  const borderRadius = Math.min(16, Math.round(Math.min(width, height) * 0.35));
-
-  // Match original OCR font size when available, bounded so translated text fits cleanly
+  // Match original OCR font size directly, letting adjustsFontSizeToFit shrink only if needed
   const fontSize = useMemo(() => {
+    if (typeof bubble.fontRatio === 'number' && bubble.fontRatio > 0) {
+      return Math.round(Math.min(Math.max(bubble.fontRatio * renderedHeight, 6), 42));
+    }
     const area = width * height;
     const charCount = Math.max(bubble.translatedText.length, 1);
-    const areaEstimate = Math.sqrt((area * 0.68) / (charCount * 0.72));
-    if (typeof bubble.fontRatio === 'number' && bubble.fontRatio > 0) {
-      const originalPx = bubble.fontRatio * renderedHeight;
-      const blended = Math.min(originalPx * 1.02, Math.max(areaEstimate, 9));
-      return Math.round(Math.min(Math.max(blended, 9), 17));
-    }
-    return Math.round(Math.min(Math.max(areaEstimate, 9), 15));
+    const estimate = Math.sqrt((area * 0.72) / (charCount * 0.65));
+    return Math.round(Math.min(Math.max(estimate, 7), 28));
   }, [width, height, renderedHeight, bubble.fontRatio, bubble.translatedText]);
 
-  const lineHeight = Math.round(fontSize * 1.15);
+  // Infer font style (bold shout/SFX vs italic whisper/thought vs normal dialogue)
+  const textStyleVariant = useMemo(() => {
+    const orig = bubble.originalText || '';
+    const trans = bubble.translatedText || '';
+    const isLargeOrShout =
+      (typeof bubble.fontRatio === 'number' && bubble.fontRatio > 0.032) ||
+      /[!！]{1,}|[?？][!！]/.test(orig) ||
+      (trans.length > 2 && trans === trans.toUpperCase() && /[A-Z]/.test(trans));
+    const isWhisperOrThought =
+      !isLargeOrShout &&
+      ((typeof bubble.fontRatio === 'number' && bubble.fontRatio < 0.014) ||
+        /^\(.*\)$|^[（(].*[）)]$|\.{3}|…|~/.test(orig));
+
+    if (isLargeOrShout) {
+      return {fontWeight: '900' as const, fontStyle: 'normal' as const, letterSpacing: 0.25};
+    }
+    if (isWhisperOrThought) {
+      return {fontWeight: '500' as const, fontStyle: 'italic' as const, letterSpacing: -0.1};
+    }
+    return {fontWeight: '600' as const, fontStyle: 'normal' as const, letterSpacing: -0.15};
+  }, [bubble.fontRatio, bubble.originalText, bubble.translatedText]);
+
+  const lineHeight = Math.round(fontSize * 1.12);
 
   return (
     <TouchableOpacity
-      activeOpacity={0.9}
+      activeOpacity={0.92}
       onPress={() => onPress(bubble)}
       style={[
         styles.speechBubble,
@@ -84,9 +96,10 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
       <AppText
         role="labelSmall"
         adjustsFontSizeToFit
-        minimumFontScale={0.55}
+        minimumFontScale={0.4}
         style={[
           styles.bubbleText,
+          textStyleVariant,
           {
             fontSize,
             lineHeight,
@@ -224,16 +237,11 @@ const styles = StyleSheet.create({
   speechBubble: {
     position: 'absolute',
     backgroundColor: '#FAF9F6',
-    borderRadius: 12,
-    paddingHorizontal: 5,
-    paddingVertical: 3,
+    borderRadius: 4,
+    paddingHorizontal: 2,
+    paddingVertical: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 1,
-    shadowColor: '#000000',
-    shadowOffset: {width: 0, height: 1},
-    shadowOpacity: 0.08,
-    shadowRadius: 1.5,
   },
   bubbleText: {
     color: '#111115',

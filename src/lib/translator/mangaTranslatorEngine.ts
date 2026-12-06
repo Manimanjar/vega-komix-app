@@ -577,14 +577,20 @@ class MangaTranslatorEngine {
       }
     };
 
-    // Calculate proximity thresholds (4.5% horizontal, 5.5% vertical)
-    const thresholdX = 0.045;
-    const thresholdY = 0.055;
+    // Tighten proximity thresholds (3.2% horizontal, 3.8% vertical) and keep
+    // different font sizes (e.g. SFX vs dialogue) separate.
+    const thresholdX = 0.032;
+    const thresholdY = 0.038;
 
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
         const bA = rawLines[i].box;
         const bB = rawLines[j].box;
+
+        const fA = rawLines[i].fontRatio || 0.02;
+        const fB = rawLines[j].fontRatio || 0.02;
+        const sizeRatio = Math.max(fA, fB) / Math.max(Math.min(fA, fB), 0.001);
+        if (sizeRatio > 1.6) continue;
 
         const gapX = Math.max(0, Math.max(bA.xRatio, bB.xRatio) - Math.min(bA.xRatio + bA.wRatio, bB.xRatio + bB.wRatio));
         const gapY = Math.max(0, Math.max(bA.yRatio, bB.yRatio) - Math.min(bA.yRatio + bA.hRatio, bB.yRatio + bB.hRatio));
@@ -637,7 +643,7 @@ class MangaTranslatorEngine {
         ? lines.map(l => l.text.trim()).join('')
         : lines.map(l => l.text.trim()).join(' ');
 
-      // Compute bounding box with 0.8% padding
+      // Compute tight bounding box matching original text area
       let minX = 1;
       let minY = 1;
       let maxX = 0;
@@ -650,8 +656,8 @@ class MangaTranslatorEngine {
         if (l.box.yRatio + l.box.hRatio > maxY) maxY = l.box.yRatio + l.box.hRatio;
       });
 
-      const padX = 0.008;
-      const padY = 0.008;
+      const padX = 0.002;
+      const padY = 0.002;
       const fontRatios = lines.map(l => l.fontRatio).filter((v): v is number => typeof v === 'number');
       const avgFontRatio =
         fontRatios.length > 0
