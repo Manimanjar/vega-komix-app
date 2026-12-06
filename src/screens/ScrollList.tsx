@@ -154,19 +154,25 @@ const ScrollListCard = memo(({
     Number.isFinite(numericRating) && numericRating > 0
       ? `${Math.round(numericRating * 10) / 10}★`
       : undefined;
-  const rawTag =
-    item.cornerTag ??
-    ratingTag ??
-    item.tag ??
-    (item as any).badge;
-  const activeTag = rawTag != null ? String(rawTag).trim() : '';
-  // Total chapter count for the thumbnail watermark (user, 2026-11-18).
-  // Shown as a small pill at the bottom-left of the cover so it never
-  // clashes with the tag at the top-right.
+  // Top-right corner ONLY displays rating watermark (never HD, provider name, etc.)
+  const activeTag = ratingTag || '';
   const chapterCount =
     typeof (item as any).chapterCount === 'number' &&
     (item as any).chapterCount > 0
       ? (item as any).chapterCount
+      : undefined;
+  const pageCount =
+    typeof (item as any).pageCount === 'number' &&
+    (item as any).pageCount > 0
+      ? (item as any).pageCount
+      : undefined;
+  const bottomRightText =
+    chapterCount && chapterCount > 1
+      ? `${chapterCount}Ch`
+      : pageCount
+      ? `${pageCount}P`
+      : chapterCount === 1
+      ? '1Ch'
       : undefined;
 
   const listWidth = itemRatio > 1.2 ? 110 : LIST_POSTER_WIDTH;
@@ -261,7 +267,7 @@ const ScrollListCard = memo(({
             </BlurView>
           </View>
         ) : null}
-        {chapterCount != null ? (
+        {bottomRightText ? (
           <View
             style={{
               position: 'absolute',
@@ -291,7 +297,7 @@ const ScrollListCard = memo(({
                   fontSize: 9,
                   letterSpacing: 0.3,
                 }}>
-                {`${chapterCount}Ch`}
+                {bottomRightText}
               </AppText>
             </View>
           </View>
