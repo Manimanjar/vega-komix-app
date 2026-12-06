@@ -8,6 +8,7 @@ import {
   BackHandler,
   ToastAndroid,
 } from 'react-native';
+import {CURRENT_VERSION} from './About';
 
 interface ProviderItemProps {
   item: ProviderExtension;
@@ -395,7 +396,7 @@ const Settings = ({navigation}: Props) => {
               <SettingsSection title="About">
                 <SettingsRow
                   title="About Vega Komix"
-                  description={`v${Constants.expoConfig?.version || '6.1.1'} • Release details & changelog`}
+                  description={`v${CURRENT_VERSION} • Release details & changelog`}
                   icon="information-outline"
                   onPress={() => navigation.navigate('About')}
                 />
