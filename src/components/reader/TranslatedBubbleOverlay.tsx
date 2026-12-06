@@ -32,26 +32,44 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
   renderedHeight,
   onPress,
 }) => {
-  const padX = 4;
-  const padY = 3;
-  const left = Math.max(0, bubble.box.xRatio * renderedWidth - padX);
-  const top = Math.max(0, bubble.box.yRatio * renderedHeight - padY);
-  const width = Math.min(renderedWidth - left, Math.max(bubble.box.wRatio * renderedWidth + padX * 2, 44));
-  const height = Math.min(renderedHeight - top, Math.max(bubble.box.hRatio * renderedHeight + padY * 2, 26));
+  const rawW = bubble.box.wRatio * renderedWidth;
+  const rawH = bubble.box.hRatio * renderedHeight;
+  const padX = Math.max(6, Math.round(rawW * 0.08));
+  const padY = Math.max(5, Math.round(rawH * 0.08));
 
-  // Dynamic font sizing based on speech bubble area vs character count
+  // Expand narrow vertical Japanese text strips into readable horizontal bubble areas
+  const targetW =
+    bubble.isVertical && rawW < rawH * 0.55
+      ? Math.max(rawW + padX * 2, Math.min(renderedWidth * 0.26, rawH * 0.72))
+      : Math.max(rawW + padX * 2, 40);
+  const targetH = Math.max(rawH + padY * 2, 24);
+
+  const centerX = (bubble.box.xRatio + bubble.box.wRatio / 2) * renderedWidth;
+  const centerY = (bubble.box.yRatio + bubble.box.hRatio / 2) * renderedHeight;
+  const width = Math.min(renderedWidth, targetW);
+  const height = Math.min(renderedHeight, targetH);
+  const left = Math.max(0, Math.min(renderedWidth - width, centerX - width / 2));
+  const top = Math.max(0, Math.min(renderedHeight - height, centerY - height / 2));
+  const borderRadius = Math.min(16, Math.round(Math.min(width, height) * 0.35));
+
+  // Match original OCR font size when available, bounded so translated text fits cleanly
   const fontSize = useMemo(() => {
     const area = width * height;
     const charCount = Math.max(bubble.translatedText.length, 1);
-    const estimated = Math.floor(Math.sqrt((area * 0.62) / (charCount * 0.78)));
-    return Math.min(Math.max(estimated, 8), 14);
-  }, [width, height, bubble.translatedText]);
+    const areaEstimate = Math.sqrt((area * 0.68) / (charCount * 0.72));
+    if (typeof bubble.fontRatio === 'number' && bubble.fontRatio > 0) {
+      const originalPx = bubble.fontRatio * renderedHeight;
+      const blended = Math.min(originalPx * 1.02, Math.max(areaEstimate, 9));
+      return Math.round(Math.min(Math.max(blended, 9), 17));
+    }
+    return Math.round(Math.min(Math.max(areaEstimate, 9), 15));
+  }, [width, height, renderedHeight, bubble.fontRatio, bubble.translatedText]);
 
-  const lineHeight = Math.round(fontSize * 1.2);
+  const lineHeight = Math.round(fontSize * 1.15);
 
   return (
     <TouchableOpacity
-      activeOpacity={0.85}
+      activeOpacity={0.9}
       onPress={() => onPress(bubble)}
       style={[
         styles.speechBubble,
@@ -60,6 +78,7 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
           top,
           width,
           height,
+          borderRadius,
         },
       ]}>
       <AppText
@@ -204,26 +223,24 @@ export const TranslatedBubbleOverlay: React.FC<TranslatedBubbleOverlayProps> = R
 const styles = StyleSheet.create({
   speechBubble: {
     position: 'absolute',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#18181B',
-    borderWidth: 1.5,
-    borderRadius: 8,
-    paddingHorizontal: 4,
-    paddingVertical: 2,
+    backgroundColor: '#FAF9F6',
+    borderRadius: 12,
+    paddingHorizontal: 5,
+    paddingVertical: 3,
     alignItems: 'center',
     justifyContent: 'center',
-    elevation: 3,
+    elevation: 1,
     shadowColor: '#000000',
     shadowOffset: {width: 0, height: 1},
-    shadowOpacity: 0.25,
-    shadowRadius: 2,
+    shadowOpacity: 0.08,
+    shadowRadius: 1.5,
   },
   bubbleText: {
-    color: '#0A0A0A',
-    fontWeight: '800',
+    color: '#111115',
+    fontWeight: '700',
     textAlign: 'center',
     textAlignVertical: 'center',
-    letterSpacing: -0.2,
+    letterSpacing: -0.15,
   },
   modalBackdrop: {
     flex: 1,

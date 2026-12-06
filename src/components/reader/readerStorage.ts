@@ -92,6 +92,8 @@ export const saveStoredReaderProgress = ({
   comicTitle,
   poster,
   providerValue,
+  totalChapters,
+  rating,
 }: {
   comicLink: string;
   chapterId: string;
@@ -103,6 +105,8 @@ export const saveStoredReaderProgress = ({
   comicTitle?: string;
   poster?: string;
   providerValue?: string;
+  totalChapters?: number;
+  rating?: number | string;
 }): void => {
   if (!comicLink) return;
 
@@ -156,8 +160,10 @@ export const saveStoredReaderProgress = ({
     duration: totalPages > 0 ? totalPages : 100,
     updatedAt: now,
     chapterNumber: chapterNum,
+    totalChapters: typeof totalChapters === 'number' && totalChapters > 0 ? totalChapters : undefined,
     page: currentPageIndex + 1,
     totalPages: totalPages > 0 ? totalPages : 1,
+    rating,
   };
 
   useContinueWatchingStore.getState().upsertItem(continueItem);

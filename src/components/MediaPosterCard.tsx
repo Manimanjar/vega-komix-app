@@ -65,6 +65,8 @@ interface MediaPosterCardProps {
   cornerTag?: string;
   rating?: number | string;
   chapterCount?: number;
+  pageCount?: number;
+  bottomRightLabel?: string;
   contentType?: string;
   providerBadge?: string;
   newChaptersCount?: number;
@@ -119,6 +121,8 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
       cornerTag,
       rating,
       chapterCount,
+      pageCount,
+      bottomRightLabel,
       contentType,
       providerBadge,
       newChaptersCount,
@@ -175,9 +179,17 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
       Number.isFinite(numericRating) && numericRating > 0
         ? `${Math.round(numericRating * 10) / 10}★`
         : undefined;
-    const activeTag = cornerTag || ratingTag || tag;
+    // Top-right corner ONLY displays rating watermark (never HD, provider name, etc.)
+    const activeTag = ratingTag;
+    const effectiveBottomRight = React.useMemo(() => {
+      if (bottomRightLabel && bottomRightLabel.trim()) return bottomRightLabel.trim();
+      if (typeof chapterCount === 'number' && chapterCount > 1) return `${chapterCount}Ch`;
+      if (typeof pageCount === 'number' && pageCount > 0) return `${pageCount}P`;
+      if (typeof chapterCount === 'number' && chapterCount === 1) return '1Ch';
+      return undefined;
+    }, [bottomRightLabel, chapterCount, pageCount]);
     const focusBorderColor = useTVFocusBorderColor();
-    const normalizedType = (contentType || activeTag || '').toLowerCase();
+    const normalizedType = (contentType || '').toLowerCase();
     const typeBadge = React.useMemo(() => {
       if (normalizedType.includes('manhwa')) return {label: 'MANHWA', bg: '#00B0FF'};
       if (normalizedType.includes('manga')) return {label: 'MANGA', bg: '#7C4DFF'};
@@ -451,7 +463,7 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                       </AppText>
                     </View>
                   ) : null}
-                  {typeof chapterCount === 'number' && chapterCount > 0 ? (
+                  {effectiveBottomRight ? (
                     <View
                       style={{
                         position: 'absolute',
@@ -473,7 +485,7 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                           fontSize: 8.5,
                           fontWeight: '700',
                         }}>
-                        {`${chapterCount}Ch`}
+                        {effectiveBottomRight}
                       </AppText>
                     </View>
                   ) : null}

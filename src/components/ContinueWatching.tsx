@@ -71,13 +71,21 @@ const ContinueWatchingCard = ({
 
   const progressLabel = totalPages ? `Page ${currentPage} / ${totalPages}` : `Page ${currentPage}`;
   const progressColor = useImageAccent(poster, colors.primary);
+  const totalChapters = item.totalChapters;
+  const bottomRightLabel =
+    typeof totalChapters === 'number' && totalChapters > 1
+      ? `${chapterNumber ?? 1}/${totalChapters}Ch`
+      : totalPages && totalPages > 0
+      ? `${currentPage}/${totalPages}P`
+      : `${currentPage}P`;
 
   return (
     <View style={{width, overflow: 'visible'}}>
       <MediaPosterCard
         title={item.title}
         subtitle={progressLabel}
-        badge={chapterBadge}
+        rating={item.rating}
+        bottomRightLabel={bottomRightLabel}
         poster={poster}
         width={width}
         aspectRatio={2 / 3}
@@ -85,6 +93,7 @@ const ContinueWatchingCard = ({
         selectionMode={selectionMode}
         contentType={item.type}
         providerBadge={item.providerValue}
+        comicLink={item.infoUrl}
         onPress={() => onOpen(item)}
         onLongPress={() => onLongPress(item)}
       />

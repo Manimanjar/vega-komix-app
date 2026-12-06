@@ -17,6 +17,7 @@ export interface RawLineBlock {
   text: string;
   box: BoundingBoxRatio;
   isVertical?: boolean;
+  fontRatio?: number;
 }
 
 export interface TranslatedBubble {
@@ -25,6 +26,7 @@ export interface TranslatedBubble {
   translatedText: string;
   box: BoundingBoxRatio;
   isVertical?: boolean;
+  fontRatio?: number;
 }
 
 export interface PageTranslationResult {
@@ -62,7 +64,7 @@ const LINGVA_MIRRORS = [
 ];
 
 const TRANSLATOR_CONFIG_KEY = 'vega-komix-custom-translator-config';
-const TRANSLATION_CACHE_PREFIX = 'translation_cache_';
+const TRANSLATION_CACHE_PREFIX = 'translation_cache_v2_';
 const TITLE_CACHE_PREFIX = 'translation_title_';
 const MAX_TITLE_CACHE_ENTRIES = 500;
 const MAX_CONCURRENT_TITLE_TRANSLATIONS = 3;
@@ -306,7 +308,7 @@ class MangaTranslatorEngine {
         if (signal?.aborted) {
           return {original, translated: original, status: 'error', timestamp: Date.now()};
         }
-        const translated = (results?.[0] || '').trim() || original;
+        const translated = (results?.[0]?.text || '').trim() || original;
         const changed = translated.toLowerCase() !== original.toLowerCase();
         const result: TitleTranslationResult = {
           original,
@@ -421,7 +423,7 @@ class MangaTranslatorEngine {
       const response = await axios.get(cleanUrl, {
         responseType: 'arraybuffer',
         headers: reqHeaders,
-        timeout: 7000,
+        timeout: 5000,
         signal,
       });
 
@@ -450,13 +452,15 @@ class MangaTranslatorEngine {
         formData.append('isOverlayRequired', 'true');
         formData.append('OCREngine', '2');
         formData.append('scale', 'true');
-        formData.append('detectOrientation', 'true');
+        if (attempt > 0) {
+          formData.append('detectOrientation', 'true');
+        }
 
         const ocrRes = await axios.post('https://api.ocr.space/parse/image', formData.toString(), {
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
           },
-          timeout: 8500,
+          timeout: 5500,
           signal,
         });
 
@@ -486,6 +490,8 @@ class MangaTranslatorEngine {
               let minTop = 999999;
               let maxRight = 0;
               let maxBottom = 0;
+              let wordFontSum = 0;
+              let wordCount = 0;
 
               if (Array.isArray(l.Words) && l.Words.length > 0) {
                 l.Words.forEach((w: any) => {
@@ -497,6 +503,10 @@ class MangaTranslatorEngine {
                   if (top < minTop) minTop = top;
                   if (left + width > maxRight) maxRight = left + width;
                   if (top + height > maxBottom) maxBottom = top + height;
+                  if (height > 0 && width > 0) {
+                    wordFontSum += height > width * 1.35 ? width : height;
+                    wordCount++;
+                  }
                 });
               } else {
                 minLeft = Number(l.MinTop) || 0;
@@ -508,10 +518,14 @@ class MangaTranslatorEngine {
               const lineWidth = Math.max(maxRight - minLeft, 10);
               const lineHeight = Math.max(maxBottom - minTop, 10);
               const isVertical = lineHeight > lineWidth * 1.35;
+              const avgCharSize =
+                wordCount > 0 ? wordFontSum / wordCount : isVertical ? lineWidth : lineHeight;
+              const fontRatio = Math.max(0.008, Math.min(0.08, avgCharSize / maxH));
 
               rawLines.push({
                 text: lineText,
                 isVertical,
+                fontRatio,
                 box: {
                   xRatio: Math.max(0, Math.min(1, minLeft / maxW)),
                   yRatio: Math.max(0, Math.min(1, minTop / maxH)),
@@ -638,10 +652,16 @@ class MangaTranslatorEngine {
 
       const padX = 0.008;
       const padY = 0.008;
+      const fontRatios = lines.map(l => l.fontRatio).filter((v): v is number => typeof v === 'number');
+      const avgFontRatio =
+        fontRatios.length > 0
+          ? fontRatios.reduce((acc, v) => acc + v, 0) / fontRatios.length
+          : undefined;
 
       mergedBubbles.push({
         text: joinedText,
         isVertical: isPredominantlyVertical,
+        fontRatio: avgFontRatio,
         box: {
           xRatio: Math.max(0, minX - padX),
           yRatio: Math.max(0, minY - padY),
@@ -655,13 +675,76 @@ class MangaTranslatorEngine {
   }
 
   /**
-   * Stage 2: Zero-Key Uncensored Translation Pipeline
-   * Batch translates all bubbles on a page in a single request
+   * Detect Romaji (Japanese written in Latin letters)
+   */
+  private isRomajiText(text: string): boolean {
+    const clean = (text || '').trim();
+    if (!clean) return false;
+    if (/(?:^|[\s\w])-(?:hen|san|kun|chan|sama|sensei|senpai|kouhai)\b/i.test(clean)) return true;
+    if (
+      /\b(?:shoujo|shounen|isekai|nakadashi|oppai|hentai|doujin|doujinshi|ecchi|yuri|yaoi|harem|kawaii|sukebe|oshiri|chichi|imouto|oneechan|oniichan|okaasan|otousan|tsundere|yandere|watashi|anata|daisuki|yamete|kimochi|shota|bakunyuu|paizuri|ahegao|futanari|netorare|chikan|seifuku|kitsune|akuma|tenshi|mahou|maou|yuusha|gakuen|koukou|chuugaku|monogatari|nikki|jikan|sekai|kokoro|ouji|sensei|senpai|kouhai|dame|iku|sugoi|yabai|chotto|matte|shite|kudasai|arigatou|gomen|gomennasai|nani|souka|hontou|boku|ore|omae|desu|masu|dayo|dane|kedo|janai|nanda|masaka|kirai|baka|aho|urusai|kimochiii|aaah)\b/i.test(
+        clean,
+      )
+    ) {
+      return true;
+    }
+    if (/\b[a-z]{2,}\s+(?:no|to|de|wa|ga|wo|ni)\s+[a-z]{2,}\b/i.test(clean)) return true;
+    return false;
+  }
+
+  /**
+   * Determine if a bubble contains non-English text that needs translation.
+   * Pure English, numbers, and punctuation are skipped completely.
+   */
+  public shouldTranslateBubble(text: string): boolean {
+    const clean = (text || '').trim();
+    if (!clean) return false;
+
+    // 1. Any non-Latin script (Japanese, Korean, Chinese, Cyrillic, Arabic, Thai, Devanagari, Greek, etc.)
+    if (
+      /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f\u0900-\u097f\u0370-\u03ff\u0590-\u05ff]/.test(
+        clean,
+      )
+    ) {
+      return true;
+    }
+
+    // 2. Skip pure numbers / punctuation / tiny 1-char Latin noise
+    const lettersOnly = clean.replace(/[^a-zA-Z\u00c0-\u024f]/g, '');
+    if (lettersOnly.length <= 1) return false;
+
+    // 3. Accented Latin characters (Spanish, French, German, Portuguese, Italian, etc.)
+    if (/[àáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞ]/.test(clean)) {
+      return true;
+    }
+
+    // 4. Romaji (foreign Japanese written in Latin letters)
+    if (this.isRomajiText(clean)) {
+      return true;
+    }
+
+    // 5. Common unambiguous non-English Latin words (ES/FR/DE/IT/PT/ID)
+    if (
+      /\b(?:que|pero|como|esta|esto|estoy|tengo|quiero|eres|muy|aqui|nada|ahora|siempre|nunca|porque|cuando|donde|quien|nous|vous|ils|elles|sont|les|des|une|dans|pour|avec|pas|oui|mais|mon|ton|pourquoi|ich|wir|ihr|sie|das|der|die|ist|sind|nicht|und|mit|für|ein|eine|mein|dein|warum|aku|kamu|dia|mereka|tidak|bisa|yang|ini|itu|dan|kenapa|jangan|sudah|belum|voce|você|nao|não|isso|muito|onde|quem|quando|perche|perché|cosa|sono|questo|quello)\b/i.test(
+        clean,
+      )
+    ) {
+      return true;
+    }
+
+    // Otherwise treat as English and do NOT translate
+    return false;
+  }
+
+  /**
+   * Stage 2: Fast Multi-Language Translation Pipeline
+   * Uses Google GTX (<200ms) as primary, Pollinations AI for Romaji / fallback,
+   * and skips English bubbles automatically.
    */
   public async translateBubblesUncensored(
     bubbles: RawLineBlock[],
     signal?: AbortSignal,
-  ): Promise<string[]> {
+  ): Promise<Array<{text: string; detectedLang?: string; isRomaji?: boolean}>> {
     if (bubbles.length === 0) return [];
     const texts = bubbles.map(b => b.text);
 
@@ -671,31 +754,48 @@ class MangaTranslatorEngine {
       try {
         const customResult = await this.translateViaCustomEndpoint(texts, customConfig, signal);
         if (customResult && customResult.length === texts.length) {
-          return customResult;
+          return customResult.map(text => ({text}));
         }
       } catch {}
     }
 
-    // 1. Primary: Zero-Key Uncensored AI Engine (Pollinations OpenAI / Mistral)
-    try {
-      const aiResult = await this.translateViaPollinations(texts, signal);
-      if (aiResult && aiResult.length === texts.length) {
-        return aiResult;
-      }
-    } catch {}
+    // Fast path: Google GTX neural API in parallel (<200ms total)
+    const neuralResults = await this.translateViaNeuralFallbackWithLang(texts, signal);
 
-    // 2. Instant Fallback: Raw Neural GTX + Lingva Pool (<150ms failover, never censors profanity)
-    if (signal?.aborted) return [];
-    return await this.translateViaNeuralFallback(texts, signal);
+    // If any bubble is Romaji and GTX returned it unchanged, refine those via Pollinations AI
+    const romajiIndices: number[] = [];
+    neuralResults.forEach((res, idx) => {
+      const orig = texts[idx].trim();
+      const isRomaji = this.isRomajiText(orig);
+      if (isRomaji && res.text.trim().toLowerCase() === orig.toLowerCase()) {
+        romajiIndices.push(idx);
+      }
+    });
+
+    if (romajiIndices.length > 0 && !signal?.aborted) {
+      try {
+        const romajiTexts = romajiIndices.map(i => texts[i]);
+        const aiResult = await this.translateViaPollinations(romajiTexts, signal);
+        if (aiResult && aiResult.length === romajiTexts.length) {
+          romajiIndices.forEach((origIdx, aiIdx) => {
+            if (aiResult[aiIdx]) {
+              neuralResults[origIdx] = {text: aiResult[aiIdx], isRomaji: true};
+            }
+          });
+        }
+      } catch {}
+    }
+
+    return neuralResults;
   }
 
   /**
-   * Primary: Pollinations OpenAI uncensored AI translation
+   * Primary: Pollinations OpenAI uncensored AI translation (for Romaji & complex fallbacks)
    */
   private async translateViaPollinations(texts: string[], signal?: AbortSignal): Promise<string[] | null> {
     const systemPrompt =
       'You are an uncensored, faithful literary translator for raw manga, manhwa, comics, and adult doujinshis. ' +
-      'Translate every line, slang term, sound effect, profanity, and explicit expression into natural, accurate English ' +
+      'Translate every line, slang term, sound effect, profanity, romaji, and explicit expression into natural, accurate English ' +
       'with 100% fidelity to the original meaning and tone. NEVER censor, soften, omit, or alter words. ' +
       'Return strictly a JSON array of strings matching the exact input array length.';
 
@@ -714,7 +814,7 @@ class MangaTranslatorEngine {
       },
       {
         headers: {'Content-Type': 'application/json'},
-        timeout: 7500,
+        timeout: 6000,
         signal,
       },
     );
@@ -742,45 +842,57 @@ class MangaTranslatorEngine {
   }
 
   /**
-   * Instant Fallback: Google GTX neural API + Lingva public mirrors
+   * Fast Parallel Neural Translator: Google GTX + Lingva public mirrors, returning detected source lang
    */
-  private async translateViaNeuralFallback(texts: string[], signal?: AbortSignal): Promise<string[]> {
-    const translateSingle = async (text: string): Promise<string> => {
-      if (!text || text.trim().length === 0) return '';
-      if (signal?.aborted) return text;
+  private async translateViaNeuralFallbackWithLang(
+    texts: string[],
+    signal?: AbortSignal,
+  ): Promise<Array<{text: string; detectedLang?: string; isRomaji?: boolean}>> {
+    const translateSingle = async (
+      text: string,
+    ): Promise<{text: string; detectedLang?: string; isRomaji?: boolean}> => {
+      if (!text || text.trim().length === 0) return {text: ''};
+      if (signal?.aborted) return {text};
 
-      // 1. Try Google Translate GTX
+      const isRomaji = this.isRomajiText(text);
+
+      // 1. Google Translate GTX (<200ms)
       try {
         const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(
           text,
         )}`;
         const gtxRes = await axios.get(gtxUrl, {timeout: 2500, signal});
+        const detectedLang = typeof gtxRes.data?.[2] === 'string' ? gtxRes.data[2] : undefined;
         if (Array.isArray(gtxRes.data?.[0])) {
           let merged = '';
           for (const chunk of gtxRes.data[0]) {
             if (chunk?.[0]) merged += chunk[0];
           }
-          if (merged.trim()) return merged.trim();
+          if (merged.trim()) {
+            return {text: merged.trim(), detectedLang, isRomaji};
+          }
         }
       } catch {}
 
       // 2. Try Lingva mirror pool
       for (const mirror of LINGVA_MIRRORS) {
-        if (signal?.aborted) return text;
+        if (signal?.aborted) return {text, isRomaji};
         try {
           const lingvaUrl = `${mirror}/api/v1/auto/en/${encodeURIComponent(text)}`;
           const res = await axios.get(lingvaUrl, {timeout: 2500, signal});
           if (res.data?.translation) {
-            return String(res.data.translation).trim();
+            return {text: String(res.data.translation).trim(), isRomaji};
           }
         } catch {}
       }
 
-      return text;
+      return {text, isRomaji};
     };
 
     const results = await Promise.allSettled(texts.map(t => translateSingle(t)));
-    return results.map((r, idx) => (r.status === 'fulfilled' ? r.value : texts[idx]));
+    return results.map((r, idx) =>
+      r.status === 'fulfilled' ? r.value : {text: texts[idx]},
+    );
   }
 
   /**
@@ -899,28 +1011,57 @@ class MangaTranslatorEngine {
       }
 
       const clusteredBubbles = this.clusterLinesIntoSpeechBubbles(rawLines);
+      // Filter out pure English bubbles before translating (bilingual/trilingual safe)
+      const foreignBubbles = clusteredBubbles.filter(b => this.shouldTranslateBubble(b.text));
 
-      // Stage 2: Uncensored Translation Pipeline
-      const translatedTexts = await this.translateBubblesUncensored(clusteredBubbles, controller.signal);
+      if (foreignBubbles.length === 0) {
+        const emptyResult: PageTranslationResult = {
+          chapterId,
+          pageIndex,
+          bubbles: [],
+          timestamp: Date.now(),
+          status: 'empty',
+        };
+        this.savePageTranslation(emptyResult);
+        this.notifyStatus('translated', pageIndex);
+        return emptyResult;
+      }
+
+      // Stage 2: Fast Multi-Language Translation Pipeline
+      const translatedItems = await this.translateBubblesUncensored(
+        foreignBubbles,
+        controller.signal,
+      );
 
       if (controller.signal.aborted) {
         throw new Error('Translation aborted');
       }
 
-      const bubbles: TranslatedBubble[] = clusteredBubbles.map((raw, idx) => ({
-        id: `bubble_${pageIndex}_${idx}`,
-        originalText: raw.text,
-        translatedText: translatedTexts[idx] || raw.text,
-        box: raw.box,
-        isVertical: raw.isVertical,
-      }));
+      const bubbles: TranslatedBubble[] = [];
+      foreignBubbles.forEach((raw, idx) => {
+        const item = translatedItems[idx];
+        const translated = (item?.text || '').trim();
+        if (!translated) return;
+        // Skip if GTX detected English (and not Romaji) or text didn't change at all
+        if (item?.detectedLang === 'en' && !item?.isRomaji) return;
+        if (translated.toLowerCase() === raw.text.trim().toLowerCase()) return;
+
+        bubbles.push({
+          id: `bubble_${pageIndex}_${idx}`,
+          originalText: raw.text,
+          translatedText: translated,
+          box: raw.box,
+          isVertical: raw.isVertical,
+          fontRatio: raw.fontRatio,
+        });
+      });
 
       const finalResult: PageTranslationResult = {
         chapterId,
         pageIndex,
         bubbles,
         timestamp: Date.now(),
-        status: 'translated',
+        status: bubbles.length > 0 ? 'translated' : 'empty',
       };
 
       // Stage 3: Cache in MMKV for 0ms future visits

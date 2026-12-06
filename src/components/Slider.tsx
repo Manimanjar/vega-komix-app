@@ -75,9 +75,9 @@ const SliderPosterItem = memo(
         width={cardWidth}
         aspectRatio={2 / 3}
         borderRadius={item.borderRadius}
-        cornerTag={item.cornerTag || item.tag}
         rating={(item as any).rating}
         chapterCount={(item as any).chapterCount}
+        pageCount={(item as any).pageCount}
         contentType={(item as any).type || (item as any).contentType || item.tag}
         comicLink={item.link}
         isNew={item.tag === 'NEW' || item.cornerTag === 'NEW' || (item as any).isNew}

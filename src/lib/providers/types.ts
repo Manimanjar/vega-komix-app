@@ -30,6 +30,8 @@ export interface Post {
   // Total chapter count for this comic, as shown on the site's list
   // card (latest chapter number, or the count from the detail page).
   chapterCount?: number;
+  // Total page count for single-chapter comics, when provided by the site.
+  pageCount?: number;
   [key: string]: any;
 }
 
