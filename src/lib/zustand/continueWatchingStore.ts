@@ -21,8 +21,10 @@ export interface ContinueWatchingItem {
   duration: number;
   updatedAt: number;
   chapterNumber?: number;
+  totalChapters?: number;
   page?: number;
   totalPages?: number;
+  rating?: number | string;
 }
 
 interface ContinueWatchingState {
