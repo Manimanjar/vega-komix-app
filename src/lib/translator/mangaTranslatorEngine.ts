@@ -2,9 +2,10 @@ import {InteractionManager, NativeModules} from 'react-native';
 import axios from 'axios';
 import {Buffer} from 'buffer';
 import * as RNFS from '@dr.pogodin/react-native-fs';
+import {Image as ExpoImage} from 'expo-image';
 import {MMKV} from '../Mmkv';
 import {autoDomainResolver} from '../network/autoDomainResolver';
-import {getCookieHeader} from '../services/cookieManager';
+import {resolvePageHeaders} from '../../components/reader/usePagePreloader';
 import {settingsStorage} from '../storage';
 
 export interface BoundingBoxRatio {
@@ -452,6 +453,29 @@ class MangaTranslatorEngine {
     } catch {}
   }
 
+  private async resolveOcrSource(
+    cleanUrl: string,
+    headers?: Record<string, string>,
+  ): Promise<{source: string; reqHeaders: Record<string, string>}> {
+    if (!cleanUrl.startsWith('file://') && !cleanUrl.startsWith('/') && !cleanUrl.startsWith('content://')) {
+      try {
+        const getCachePath = (ExpoImage as any)?.getCachePathAsync;
+        if (typeof getCachePath === 'function') {
+          const cachedPath = await getCachePath(cleanUrl);
+          if (cachedPath && typeof cachedPath === 'string') {
+            return {
+              source: cachedPath.startsWith('file://') ? cachedPath : `file://${cachedPath}`,
+              reqHeaders: {},
+            };
+          }
+        }
+      } catch {}
+    }
+
+    const reqHeaders = await resolvePageHeaders(cleanUrl, headers);
+    return {source: cleanUrl, reqHeaders};
+  }
+
   /**
    * Stage 1: On-device ML Kit OCR + color sampling (fast, exact coords),
    * with explicit error reporting so failures trigger fallback & user visibility.
@@ -467,21 +491,8 @@ class MangaTranslatorEngine {
     }
 
     try {
-      const reqHeaders: Record<string, string> = {
-        'User-Agent':
-          'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36',
-        ...(headers || {}),
-      };
-      if (!cleanUrl.startsWith('file://') && !cleanUrl.startsWith('/')) {
-        const cookies = await getCookieHeader(cleanUrl);
-        if (cookies) reqHeaders.Cookie = cookies;
-        try {
-          const origin = new URL(cleanUrl).origin;
-          if (!reqHeaders.Referer) reqHeaders.Referer = `${origin}/`;
-        } catch {}
-      }
-
-      const res = await ocrModule.recognizeTextAndColors(cleanUrl, languageHint, reqHeaders);
+      const {source, reqHeaders} = await this.resolveOcrSource(cleanUrl, headers);
+      const res = await ocrModule.recognizeTextAndColors(source, languageHint, reqHeaders);
       const imgW = Number(res?.width) || 0;
       const imgH = Number(res?.height) || 0;
       const lines = Array.isArray(res?.lines) ? res.lines : [];
@@ -572,37 +583,25 @@ class MangaTranslatorEngine {
     }
 
     // 2. Fallback: Cloud OCR.space (for Cyrillic/unsupported scripts, legacy mode, or ML Kit failure)
-    const reqHeaders: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36',
-      ...headers,
-    };
-    if (!cleanUrl.startsWith('file://') && !cleanUrl.startsWith('/')) {
-      const cookies = await getCookieHeader(cleanUrl);
-      if (cookies) reqHeaders.Cookie = cookies;
-      try {
-        const origin = new URL(cleanUrl).origin;
-        if (!reqHeaders.Referer) reqHeaders.Referer = `${origin}/`;
-      } catch {}
-    }
+    const {source, reqHeaders} = await this.resolveOcrSource(cleanUrl, headers);
 
     let base64Payload = '';
     const ocrModule = (NativeModules as any)?.VegaMangaOcr;
     if (ocrModule && typeof ocrModule.compressImageForOcr === 'function') {
       try {
-        base64Payload = await ocrModule.compressImageForOcr(cleanUrl, reqHeaders, 850000);
+        base64Payload = await ocrModule.compressImageForOcr(source, reqHeaders, 850000);
       } catch {}
     }
 
     if (!base64Payload) {
-      if (cleanUrl.startsWith('file://') || cleanUrl.startsWith('/')) {
-        const filePath = cleanUrl.replace('file://', '');
+      if (source.startsWith('file://') || source.startsWith('/')) {
+        const filePath = source.replace('file://', '');
         const exists = await RNFS.exists(filePath);
         if (exists) {
           base64Payload = await RNFS.readFile(filePath, 'base64');
         }
       } else {
-        const response = await axios.get(cleanUrl, {
+        const response = await axios.get(source, {
           responseType: 'arraybuffer',
           headers: reqHeaders,
           timeout: 5000,
@@ -625,7 +624,14 @@ class MangaTranslatorEngine {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (signal?.aborted) return {lines: [], ocrEngine: 'ocrSpace', fallbackNotice};
       const apiKey = this.getNextOcrKey();
-      const attemptLang = attempt === 1 && languageHint !== 'auto' ? 'auto' : languageHint;
+      const attemptLang =
+        languageHint === 'auto'
+          ? attempt === 0
+            ? 'jpn'
+            : 'eng'
+          : attempt === 1
+          ? 'eng'
+          : languageHint;
 
       try {
         const formData = new URLSearchParams();
@@ -913,9 +919,9 @@ class MangaTranslatorEngine {
 
   /**
    * Determine if a bubble contains non-English text that needs translation.
-   * Pure English, numbers, and punctuation are skipped completely.
+   * Pure English, numbers, and punctuation are skipped completely in 'auto' mode.
    */
-  public shouldTranslateBubble(text: string): boolean {
+  public shouldTranslateBubble(text: string, sourceLang?: string): boolean {
     const clean = (text || '').trim();
     if (!clean) return false;
 
@@ -931,6 +937,12 @@ class MangaTranslatorEngine {
     // 2. Skip pure numbers / punctuation / tiny 1-char Latin noise
     const lettersOnly = clean.replace(/[^a-zA-Z\u00c0-\u024f]/g, '');
     if (lettersOnly.length <= 1) return false;
+
+    // If user explicitly selected a non-English source language (e.g. Spanish/French/German),
+    // translate all Latin dialogue lines instead of requiring accented characters.
+    if (sourceLang && sourceLang !== 'auto' && sourceLang !== 'en' && sourceLang !== 'eng') {
+      return true;
+    }
 
     // 3. Accented Latin characters (Spanish, French, German, Portuguese, Italian, etc.)
     if (/[àáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞ]/.test(clean)) {
@@ -958,7 +970,7 @@ class MangaTranslatorEngine {
   /**
    * Stage 2: Fast Multi-Language Translation Pipeline
    * Uses Google GTX (<200ms) as primary, parallel Lingva mirror race as fallback,
-   * Pollinations AI for Romaji, and tracks engine/fallback/error telemetry.
+   * Pollinations AI for Romaji / full-API rescue, and tracks engine/fallback/error telemetry.
    */
   public async translateBubblesUncensored(
     bubbles: RawLineBlock[],
@@ -1010,26 +1022,36 @@ class MangaTranslatorEngine {
     // Fast path: Google GTX neural API in parallel (<300ms total) + parallel Lingva fallback
     const neuralResults = await this.translateViaNeuralFallbackWithLang(texts, signal, sourceLangCode);
 
-    // If any bubble is Romaji and GTX returned it unchanged, refine those via Pollinations AI
-    const romajiIndices: number[] = [];
+    // Rescue any failed items (when both GTX & Lingva failed) OR unchanged Romaji via Pollinations AI
+    const rescueIndices: number[] = [];
+    let hasNetworkFailure = false;
     neuralResults.forEach((res, idx) => {
       const orig = texts[idx].trim();
       const isRomaji = this.isRomajiText(orig);
-      if (isRomaji && res.text.trim().toLowerCase() === orig.toLowerCase()) {
-        romajiIndices.push(idx);
+      if (res.failed) {
+        hasNetworkFailure = true;
+        rescueIndices.push(idx);
+      } else if (isRomaji && res.text.trim().toLowerCase() === orig.toLowerCase()) {
+        rescueIndices.push(idx);
       }
     });
 
-    if (romajiIndices.length > 0 && !signal?.aborted) {
+    if (rescueIndices.length > 0 && !signal?.aborted) {
+      if (hasNetworkFailure) {
+        this.emitEngineState({
+          translateEngine: 'pollinations',
+          fallbackNotice: 'Google GTX & Lingva failed -> Switched to Pollinations AI',
+        });
+      }
       try {
-        const romajiTexts = romajiIndices.map(i => texts[i]);
-        const aiResult = await this.translateViaPollinations(romajiTexts, signal);
-        if (aiResult && aiResult.length === romajiTexts.length) {
-          romajiIndices.forEach((origIdx, aiIdx) => {
+        const rescueTexts = rescueIndices.map(i => texts[i]);
+        const aiResult = await this.translateViaPollinations(rescueTexts, signal);
+        if (aiResult && aiResult.length === rescueTexts.length) {
+          rescueIndices.forEach((origIdx, aiIdx) => {
             if (aiResult[aiIdx]) {
               neuralResults[origIdx] = {
                 text: aiResult[aiIdx],
-                isRomaji: true,
+                isRomaji: this.isRomajiText(texts[origIdx]),
                 engineUsed: 'pollinations',
                 failed: false,
               };
@@ -1361,9 +1383,12 @@ class MangaTranslatorEngine {
         return emptyResult;
       }
 
+      const configuredSource = settingsStorage.getTranslationSourceLang();
       const clusteredBubbles = this.clusterLinesIntoSpeechBubbles(ocrMeta.lines);
       // Filter out pure English bubbles before translating (bilingual/trilingual safe)
-      const foreignBubbles = clusteredBubbles.filter(b => this.shouldTranslateBubble(b.text));
+      const foreignBubbles = clusteredBubbles.filter(b =>
+        this.shouldTranslateBubble(b.text, configuredSource),
+      );
 
       if (foreignBubbles.length === 0) {
         const elapsedMs = Date.now() - startMs;
@@ -1382,7 +1407,6 @@ class MangaTranslatorEngine {
       }
 
       // Stage 2: Fast Multi-Language Translation Pipeline
-      const configuredSource = settingsStorage.getTranslationSourceLang();
       const translatedItems = await this.translateBubblesUncensored(
         foreignBubbles,
         controller.signal,
@@ -1408,8 +1432,8 @@ class MangaTranslatorEngine {
         }
         const translated = (item?.text || '').trim();
         if (!translated) return;
-        // Skip if GTX detected English (and not Romaji) or text didn't change at all
-        if (item?.detectedLang === 'en' && !item?.isRomaji) return;
+        // Skip if GTX detected English in auto mode (and not Romaji) or text didn't change at all
+        if (configuredSource === 'auto' && item?.detectedLang === 'en' && !item?.isRomaji) return;
         if (translated.toLowerCase() === raw.text.trim().toLowerCase()) return;
 
         bubbles.push({
