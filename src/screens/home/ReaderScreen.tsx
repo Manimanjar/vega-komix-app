@@ -267,15 +267,20 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   const [pageTranslations, setPageTranslations] = useState<Record<number, PageTranslationResult>>({});
   const [reloadKey, setReloadKey] = useState<number>(0);
   const [sliderJumpTarget, setSliderJumpTarget] = useState<{index: number; timestamp: number} | null>(null);
-  const lastFallbackToastRef = useRef<string | null>(null);
+  const shownFallbackNoticesRef = useRef<Set<string>>(new Set());
+  const lastErrorToastAtRef = useRef<number>(0);
+  const pageTranslationsRef = useRef<Record<number, PageTranslationResult>>({});
+  pageTranslationsRef.current = pageTranslations;
+  const currentPageIndexRef = useRef<number>(currentPageIndex);
+  currentPageIndexRef.current = currentPageIndex;
   const userToggledTranslateRef = useRef<boolean>(false);
 
   useEffect(() => {
     return mangaTranslatorEngine.subscribeEngineState((state) => {
       setTranslationStatus(state.status);
       setTranslationEngineState(state);
-      if (state.fallbackNotice && state.fallbackNotice !== lastFallbackToastRef.current) {
-        lastFallbackToastRef.current = state.fallbackNotice;
+      if (state.fallbackNotice && !shownFallbackNoticesRef.current.has(state.fallbackNotice)) {
+        shownFallbackNoticesRef.current.add(state.fallbackNotice);
         ToastAndroid.show(state.fallbackNotice, ToastAndroid.LONG);
       }
     });
@@ -822,8 +827,13 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
 
   // Trigger single page translation with instant MMKV cache check & in-flight deduplication
   const triggerPageTranslation = useCallback(
-    async (pageIdx: number) => {
+    async (pageIdx: number, forceRetry: boolean = false) => {
       if (!pages[pageIdx] || !chapterLink) return;
+
+      // Do not auto-retry a page that already failed in this session unless user taps Retry
+      if (!forceRetry && pageTranslationsRef.current[pageIdx]?.status === 'error') {
+        return;
+      }
 
       const page = pages[pageIdx];
       const configuredSource = settingsStorage.getTranslationSourceLang();
@@ -862,21 +872,27 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         );
         if (result) {
           setPageTranslations(prev => ({...prev, [pageIdx]: result}));
-          if (result.status === 'error' && pageIdx === currentPageIndex) {
-            ToastAndroid.show(
-              `Translation failed: ${result.errorMessage || 'Unknown error'}`,
-              ToastAndroid.LONG,
-            );
+          if (result.status === 'error' && pageIdx === currentPageIndexRef.current) {
+            const now = Date.now();
+            if (forceRetry || now - lastErrorToastAtRef.current > 15000) {
+              lastErrorToastAtRef.current = now;
+              ToastAndroid.show(
+                `Translation failed: ${result.errorMessage || 'Unknown error'}`,
+                ToastAndroid.LONG,
+              );
+            }
           }
         }
       } catch {}
     },
-    [pages, chapterLink, primaryTitle, secondaryTitle, currentPageIndex],
+    [pages, chapterLink, primaryTitle, secondaryTitle],
   );
 
   // Cancel in-flight chapter translations only when chapter changes or screen unmounts
   useEffect(() => {
     setPageTranslations({});
+    shownFallbackNoticesRef.current.clear();
+    lastErrorToastAtRef.current = 0;
     return () => {
       if (chapterLink) {
         mangaTranslatorEngine.cancelChapterTranslations(chapterLink);
@@ -925,7 +941,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         delete copy[pageIdx];
         return copy;
       });
-      triggerPageTranslation(pageIdx);
+      triggerPageTranslation(pageIdx, true);
     },
     [chapterLink, triggerPageTranslation],
   );

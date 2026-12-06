@@ -78,12 +78,6 @@ const OCR_SPACE_KEYS = [
   'K8922849888957',
 ];
 
-const LINGVA_MIRRORS = [
-  'https://lingva.ml',
-  'https://translate.plausibility.cloud',
-  'https://lingva.lunar.icu',
-];
-
 const TRANSLATOR_CONFIG_KEY = 'vega-komix-custom-translator-config';
 const TRANSLATION_CACHE_PREFIX = 'translation_cache_v3_';
 const TITLE_CACHE_PREFIX = 'translation_title_';
@@ -1019,10 +1013,10 @@ class MangaTranslatorEngine {
       }
     }
 
-    // Fast path: Google GTX neural API in parallel (<300ms total) + parallel Lingva fallback
+    // Fast path: Batched Google GTX via native fetch (7s timeout) + clients5/MyMemory fallbacks
     const neuralResults = await this.translateViaNeuralFallbackWithLang(texts, signal, sourceLangCode);
 
-    // Rescue any failed items (when both GTX & Lingva failed) OR unchanged Romaji via Pollinations AI
+    // Rescue any failed items OR unchanged Romaji via Pollinations AI (best-effort; free tier may rate-limit 402)
     const rescueIndices: number[] = [];
     let hasNetworkFailure = false;
     neuralResults.forEach((res, idx) => {
@@ -1037,16 +1031,16 @@ class MangaTranslatorEngine {
     });
 
     if (rescueIndices.length > 0 && !signal?.aborted) {
-      if (hasNetworkFailure) {
-        this.emitEngineState({
-          translateEngine: 'pollinations',
-          fallbackNotice: 'Google GTX & Lingva failed -> Switched to Pollinations AI',
-        });
-      }
       try {
         const rescueTexts = rescueIndices.map(i => texts[i]);
         const aiResult = await this.translateViaPollinations(rescueTexts, signal);
         if (aiResult && aiResult.length === rescueTexts.length) {
+          if (hasNetworkFailure) {
+            this.emitEngineState({
+              translateEngine: 'pollinations',
+              fallbackNotice: 'Primary translators failed -> Rescued via Pollinations AI',
+            });
+          }
           rescueIndices.forEach((origIdx, aiIdx) => {
             if (aiResult[aiIdx]) {
               neuralResults[origIdx] = {
@@ -1065,6 +1059,41 @@ class MangaTranslatorEngine {
   }
 
   /**
+   * Native fetch with AbortController timeout (matches titleTranslator.ts reliability on RN Android)
+   */
+  private async fetchJsonWithTimeout(
+    url: string,
+    options: RequestInit = {},
+    timeoutMs: number = 7000,
+    outerSignal?: AbortSignal,
+  ): Promise<any> {
+    if (outerSignal?.aborted) {
+      throw new Error('Aborted');
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const onOuterAbort = () => ctrl.abort();
+    if (outerSignal) {
+      outerSignal.addEventListener('abort', onOuterAbort, {once: true});
+    }
+    try {
+      const res = await fetch(url, {
+        ...options,
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return await res.json();
+    } finally {
+      clearTimeout(timer);
+      if (outerSignal) {
+        outerSignal.removeEventListener('abort', onOuterAbort);
+      }
+    }
+  }
+
+  /**
    * Primary: Pollinations OpenAI uncensored AI translation (for Romaji & complex fallbacks)
    */
   private async translateViaPollinations(texts: string[], signal?: AbortSignal): Promise<string[] | null> {
@@ -1076,34 +1105,35 @@ class MangaTranslatorEngine {
 
     const userPrompt = `Translate this JSON array of raw comic text lines to English:\n${JSON.stringify(texts)}`;
 
-    const response = await axios.post(
+    const data = await this.fetchJsonWithTimeout(
       'https://text.pollinations.ai/openai',
       {
-        messages: [
-          {role: 'system', content: systemPrompt},
-          {role: 'user', content: userPrompt},
-        ],
-        model: 'openai',
-        jsonMode: true,
-        seed: 42,
-      },
-      {
+        method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        timeout: 6000,
-        signal,
+        body: JSON.stringify({
+          messages: [
+            {role: 'system', content: systemPrompt},
+            {role: 'user', content: userPrompt},
+          ],
+          model: 'openai',
+          jsonMode: true,
+          seed: 42,
+        }),
       },
+      7000,
+      signal,
     );
 
     let parsed: any = null;
-    if (Array.isArray(response.data)) {
-      parsed = response.data;
-    } else if (typeof response.data === 'string') {
-      const clean = response.data.replace(/```json|```/gi, '').trim();
+    if (Array.isArray(data)) {
+      parsed = data;
+    } else if (typeof data === 'string') {
+      const clean = data.replace(/```json|```/gi, '').trim();
       try {
         parsed = JSON.parse(clean);
       } catch {}
-    } else if (response.data?.choices?.[0]?.message?.content) {
-      const clean = response.data.choices[0].message.content.replace(/```json|```/gi, '').trim();
+    } else if (data?.choices?.[0]?.message?.content) {
+      const clean = data.choices[0].message.content.replace(/```json|```/gi, '').trim();
       try {
         parsed = JSON.parse(clean);
       } catch {}
@@ -1116,48 +1146,74 @@ class MangaTranslatorEngine {
     return null;
   }
 
-  private raceLingvaMirrors(
+  private async translateSingleGtx(
+    text: string,
+    sl: string,
+    signal?: AbortSignal,
+  ): Promise<{text: string; detectedLang?: string} | null> {
+    try {
+      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
+        sl,
+      )}&tl=en&dt=t&q=${encodeURIComponent(text)}`;
+      const data = await this.fetchJsonWithTimeout(gtxUrl, {method: 'GET'}, 7000, signal);
+      const detectedLang = typeof data?.[2] === 'string' ? data[2] : undefined;
+      if (Array.isArray(data?.[0])) {
+        let merged = '';
+        for (const chunk of data[0]) {
+          if (chunk?.[0]) merged += chunk[0];
+        }
+        if (merged.trim()) {
+          return {text: merged.trim(), detectedLang};
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  private async translateSingleClients5(
     text: string,
     sl: string,
     signal?: AbortSignal,
   ): Promise<string | null> {
-    return new Promise(resolve => {
-      let pending = LINGVA_MIRRORS.length;
-      let settled = false;
-      if (pending === 0) {
-        resolve(null);
-        return;
+    try {
+      const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(
+        sl,
+      )}&tl=en&q=${encodeURIComponent(text)}`;
+      const data = await this.fetchJsonWithTimeout(url, {method: 'GET'}, 6000, signal);
+      if (Array.isArray(data) && typeof data[0] === 'string' && data[0].trim()) {
+        return data[0].trim();
       }
-      LINGVA_MIRRORS.forEach(mirror => {
-        if (signal?.aborted) {
-          if (!settled) {
-            settled = true;
-            resolve(null);
-          }
-          return;
-        }
-        const lingvaUrl = `${mirror}/api/v1/${encodeURIComponent(sl)}/en/${encodeURIComponent(text)}`;
-        axios
-          .get(lingvaUrl, {timeout: 2500, signal})
-          .then(res => {
-            if (!settled && res.data?.translation) {
-              settled = true;
-              resolve(String(res.data.translation).trim());
-            } else {
-              pending--;
-              if (pending === 0 && !settled) resolve(null);
-            }
-          })
-          .catch(() => {
-            pending--;
-            if (pending === 0 && !settled) resolve(null);
-          });
-      });
-    });
+      if (Array.isArray(data?.[0]) && typeof data[0][0] === 'string' && data[0][0].trim()) {
+        return data[0][0].trim();
+      }
+    } catch {}
+    return null;
+  }
+
+  private async translateSingleMyMemory(
+    text: string,
+    sl: string,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    try {
+      // MyMemory requires an explicit source language (does not support 'auto')
+      const mmSl = sl !== 'auto' ? sl : /[\u3040-\u30FF]/.test(text) ? 'ja' : /[\uAC00-\uD7AF]/.test(text) ? 'ko' : 'zh-CN';
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+        text,
+      )}&langpair=${encodeURIComponent(`${mmSl}|en`)}`;
+      const data = await this.fetchJsonWithTimeout(url, {method: 'GET'}, 6000, signal);
+      const translated = data?.responseData?.translatedText;
+      if (typeof translated === 'string' && translated.trim()) {
+        return translated.trim();
+      }
+    } catch {}
+    return null;
   }
 
   /**
-   * Fast Parallel Neural Translator: Google GTX + parallel Lingva mirror race
+   * Fast Batched Neural Translator:
+   * 1. Batched Google GTX via fetch (7s timeout, max 8 lines/req to prevent 429s)
+   * 2. Per-bubble Google GTX -> clients5.google.com -> MyMemory fallbacks
    */
   private async translateViaNeuralFallbackWithLang(
     texts: string[],
@@ -1165,56 +1221,121 @@ class MangaTranslatorEngine {
     sourceLangCode?: string,
   ): Promise<Array<{text: string; detectedLang?: string; isRomaji?: boolean; engineUsed?: 'googleGtx' | 'lingva'; failed?: boolean}>> {
     const sl = sourceLangCode && sourceLangCode !== 'auto' ? sourceLangCode : 'auto';
-    let gtxFailedNoticeEmitted = false;
+    const out: Array<{text: string; detectedLang?: string; isRomaji?: boolean; engineUsed?: 'googleGtx' | 'lingva'; failed?: boolean}> =
+      texts.map(t => ({text: t, isRomaji: this.isRomajiText(t), failed: true}));
 
-    const translateSingle = async (
-      text: string,
-    ): Promise<{text: string; detectedLang?: string; isRomaji?: boolean; engineUsed?: 'googleGtx' | 'lingva'; failed?: boolean}> => {
-      if (!text || text.trim().length === 0) return {text: ''};
-      if (signal?.aborted) return {text, failed: true};
+    // Collect non-empty indices and normalize internal newlines to spaces so \n cleanly separates bubbles
+    const nonEmptyIndices: number[] = [];
+    const normalizedLines: string[] = [];
+    texts.forEach((raw, idx) => {
+      const cleaned = (raw || '').replace(/[\r\n]+/g, ' ').trim();
+      if (!cleaned) {
+        out[idx] = {text: '', failed: false};
+      } else {
+        nonEmptyIndices.push(idx);
+        normalizedLines.push(cleaned);
+      }
+    });
 
-      const isRomaji = this.isRomajiText(text);
+    if (nonEmptyIndices.length === 0 || signal?.aborted) {
+      return out;
+    }
 
-      // 1. Google Translate GTX (<300ms)
-      try {
-        const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
-          sl,
-        )}&tl=en&dt=t&q=${encodeURIComponent(text)}`;
-        const gtxRes = await axios.get(gtxUrl, {timeout: 2800, signal});
-        const detectedLang = typeof gtxRes.data?.[2] === 'string' ? gtxRes.data[2] : undefined;
-        if (Array.isArray(gtxRes.data?.[0])) {
-          let merged = '';
-          for (const chunk of gtxRes.data[0]) {
-            if (chunk?.[0]) merged += chunk[0];
-          }
-          if (merged.trim()) {
-            return {text: merged.trim(), detectedLang, isRomaji, engineUsed: 'googleGtx'};
+    // Batch into chunks of up to 8 bubbles (and <= 1400 raw chars) for 1-request GTX translation
+    const BATCH_SIZE = 8;
+    const unresolvedIndices: number[] = [];
+
+    for (let start = 0; start < nonEmptyIndices.length; start += BATCH_SIZE) {
+      if (signal?.aborted) break;
+      const chunkIndices = nonEmptyIndices.slice(start, start + BATCH_SIZE);
+      const chunkLines = normalizedLines.slice(start, start + BATCH_SIZE);
+
+      let batchMatched = false;
+      if (chunkLines.length > 1 && chunkLines.join('\n').length <= 1400) {
+        const gtxBatch = await this.translateSingleGtx(chunkLines.join('\n'), sl, signal);
+        if (gtxBatch) {
+          const splitLines = gtxBatch.text.split(/\r?\n/).map(s => s.trim());
+          if (splitLines.length === chunkLines.length && splitLines.every(Boolean)) {
+            batchMatched = true;
+            chunkIndices.forEach((origIdx, i) => {
+              out[origIdx] = {
+                text: splitLines[i],
+                detectedLang: gtxBatch.detectedLang,
+                isRomaji: this.isRomajiText(texts[origIdx]),
+                engineUsed: 'googleGtx',
+                failed: false,
+              };
+            });
           }
         }
-      } catch {}
-
-      if (signal?.aborted) return {text, isRomaji, failed: true};
-
-      // 2. Parallel Lingva mirror race (max ~2.5s total instead of 7.5s sequential)
-      if (!gtxFailedNoticeEmitted) {
-        gtxFailedNoticeEmitted = true;
-        this.emitEngineState({
-          translateEngine: 'lingva',
-          fallbackNotice: 'Google GTX failed/throttled -> Switched to Lingva mirrors',
-        });
-      }
-      const lingvaText = await this.raceLingvaMirrors(text, sl, signal);
-      if (lingvaText) {
-        return {text: lingvaText, isRomaji, engineUsed: 'lingva'};
       }
 
-      return {text, isRomaji, failed: true};
-    };
+      if (!batchMatched) {
+        unresolvedIndices.push(...chunkIndices);
+      }
+    }
 
-    const results = await Promise.allSettled(texts.map(t => translateSingle(t)));
-    return results.map((r, idx) =>
-      r.status === 'fulfilled' ? r.value : {text: texts[idx], failed: true},
-    );
+    if (unresolvedIndices.length === 0 || signal?.aborted) {
+      return out;
+    }
+
+    // Fallback for any singletons or mismatched batches (max 3 concurrent to avoid rate-limiting)
+    let fallbackNoticeEmitted = false;
+    const CONCURRENCY = 3;
+    for (let i = 0; i < unresolvedIndices.length; i += CONCURRENCY) {
+      if (signal?.aborted) break;
+      const slice = unresolvedIndices.slice(i, i + CONCURRENCY);
+      await Promise.all(
+        slice.map(async origIdx => {
+          const raw = texts[origIdx];
+          const isRomaji = this.isRomajiText(raw);
+
+          // Try single GTX first if it wasn't already tried as a singleton
+          const gtxSingle = await this.translateSingleGtx(raw, sl, signal);
+          if (gtxSingle) {
+            out[origIdx] = {
+              text: gtxSingle.text,
+              detectedLang: gtxSingle.detectedLang,
+              isRomaji,
+              engineUsed: 'googleGtx',
+              failed: false,
+            };
+            return;
+          }
+          if (signal?.aborted) return;
+
+          // Fallback 1: clients5.google.com
+          const c5 = await this.translateSingleClients5(raw, sl, signal);
+          if (c5) {
+            if (!fallbackNoticeEmitted) {
+              fallbackNoticeEmitted = true;
+              this.emitEngineState({
+                translateEngine: 'googleGtx',
+                fallbackNotice: 'Google GTX throttled -> Switched to Google Chrome Mirror',
+              });
+            }
+            out[origIdx] = {text: c5, isRomaji, engineUsed: 'googleGtx', failed: false};
+            return;
+          }
+          if (signal?.aborted) return;
+
+          // Fallback 2: MyMemory
+          const mm = await this.translateSingleMyMemory(raw, sl, signal);
+          if (mm) {
+            if (!fallbackNoticeEmitted) {
+              fallbackNoticeEmitted = true;
+              this.emitEngineState({
+                translateEngine: 'lingva',
+                fallbackNotice: 'Google GTX unavailable -> Switched to MyMemory fallback',
+              });
+            }
+            out[origIdx] = {text: mm, isRomaji, engineUsed: 'lingva', failed: false};
+          }
+        }),
+      );
+    }
+
+    return out;
   }
 
   /**
@@ -1450,7 +1571,7 @@ class MangaTranslatorEngine {
 
       // If ALL foreign bubbles failed due to translation API errors, DO NOT cache 'empty'!
       if (bubbles.length === 0 && failedCount > 0 && failedCount === foreignBubbles.length) {
-        throw new Error('All translation APIs failed or timed out (Google GTX / Lingva)');
+        throw new Error('All translation APIs failed or timed out');
       }
 
       const elapsedMs = Date.now() - startMs;
