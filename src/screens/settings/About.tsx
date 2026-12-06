@@ -126,7 +126,7 @@ export const getResolvedVersion = (): string => {
   if (pkgVer && nativeVer) {
     return compareVersions(nativeVer, pkgVer) ? pkgVer : nativeVer;
   }
-  return pkgVer || nativeVer || expoVer || '6.2.10';
+  return pkgVer || nativeVer || expoVer || '6.2.11';
 };
 
 export const CURRENT_VERSION = getResolvedVersion();
@@ -141,16 +141,21 @@ export const getResolvedBuildNumber = (): string => {
     Number(appBuild) || 0,
     Number(nativeBuild) || 0,
     Number(expoBuild) || 0,
-    330,
+    331,
   );
   return String(resolved);
 };
 
 export const BUILD_NUMBER = getResolvedBuildNumber();
 
-export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.10 Release Notes (Dec 06, 2026)
+export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.11 Release Notes (Dec 06, 2026)
 
-**Build:** 330 | **Target:** Android 6.0+ (ARM64 & Universal)
+**Build:** 331 | **Target:** Android 6.0+ (ARM64 & Universal)
+
+#### 🔧 Live Translator Transport & Retry-Loop Fix
+- **Batched Native Fetch Translation:** Replaced short-timeout parallel \`axios\` calls with batched native \`fetch\` (7s timeout, max 8 bubbles/request) to eliminate mobile timeouts and Google GTX rate-limiting.
+- **Working Fallback Chain:** Replaced dead/Cloudflare-blocked Lingva mirrors with Google Chrome Mirror (\`clients5.google.com\`) and \`MyMemory\` fallbacks, plus graceful handling of Pollinations AI rate limits.
+- **Zero-Loop Error & Toast Handling:** Stopped auto-retrying errored pages on scroll/re-render and deduplicated fallback/error \`ToastAndroid\` alerts per chapter.
 
 #### ⚡ Translator Reliability, Speed & Engine Visibility Overhaul
 - **Zero-Restart Pipeline:** Eliminated the in-flight abort/restart loop when scrolling or streaming chapter pages, cutting page translation latency from 30–40s+ down to near-instant on cached/on-device scans.
