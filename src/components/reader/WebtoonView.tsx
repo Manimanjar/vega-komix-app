@@ -249,6 +249,16 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
           onLoad={handleImageLoad}
           onError={handleImageError}
         />
+
+        {/* Translation Bubbles Overlay (locked inside exact image box) */}
+        {translateEnabled && translationBubbles && translationBubbles.length > 0 && (
+          <TranslatedBubbleOverlay
+            bubbles={translationBubbles}
+            renderedWidth={box.width}
+            renderedHeight={Math.ceil(pageHeight)}
+            visible={true}
+          />
+        )}
       </Animated.View>
 
       {/* Loading state indicator: only show if not already in natural size cache, non-blocking */}
@@ -279,16 +289,6 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
             </AppText>
           </Pressable>
         </View>
-      )}
-
-      {/* Translation Bubbles Overlay */}
-      {translateEnabled && translationBubbles && translationBubbles.length > 0 && (
-        <TranslatedBubbleOverlay
-          bubbles={translationBubbles}
-          renderedWidth={box.width}
-          renderedHeight={pageHeight}
-          visible={true}
-        />
       )}
     </View>
   );
