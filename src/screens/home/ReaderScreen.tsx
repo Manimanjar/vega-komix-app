@@ -77,6 +77,7 @@ import {
   type TranslationStatus,
 } from '../../lib/translator/mangaTranslatorEngine';
 import {needsTitleTranslation} from '../../lib/translator/titleTranslator';
+import {isTV} from '../../lib/tv';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Player'>;
 
@@ -354,11 +355,16 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     };
   }, [settings.keepScreenAwake]);
 
-  // Unlock on screen unmount and restore navigation orientation to default
+  // Restore portrait orientation on mobile when leaving reader (prevents landscape->portrait flicker when lying down)
   useEffect(() => {
     return () => {
-      Orientation.unlockAllOrientations();
-      navigation.setOptions({orientation: 'default'});
+      if (isTV) {
+        Orientation.unlockAllOrientations();
+        navigation.setOptions({orientation: 'default'});
+      } else {
+        Orientation.lockToPortrait();
+        navigation.setOptions({orientation: 'portrait'});
+      }
     };
   }, [navigation]);
 
@@ -486,24 +492,24 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     setHudVisible(false);
   }, [clearAutoHideTimer]);
 
-  // Handle hardware back button
+  // Handle hardware back button: single press exits reader (unless Settings Sheet is open)
   useFocusEffect(
     useCallback(() => {
       const onBackPress = () => {
-        if (settingsSheetVisible) {
+        if (settingsSheetVisibleRef.current) {
           setSettingsSheetVisible(false);
           return true;
         }
-        if (hudVisible) {
-          setHudVisible(false);
-          return true;
+        if (!isTV) {
+          Orientation.lockToPortrait();
+          navigation.setOptions({orientation: 'portrait'});
         }
         navigation.goBack();
         return true;
       };
       const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
       return () => sub.remove();
-    }, [settingsSheetVisible, hudVisible, navigation]),
+    }, [navigation]),
   );
 
   // Restore saved progress on mount or chapter change

@@ -126,7 +126,7 @@ export const getResolvedVersion = (): string => {
   if (pkgVer && nativeVer) {
     return compareVersions(nativeVer, pkgVer) ? pkgVer : nativeVer;
   }
-  return pkgVer || nativeVer || expoVer || '6.2.12';
+  return pkgVer || nativeVer || expoVer || '6.2.13';
 };
 
 export const CURRENT_VERSION = getResolvedVersion();
@@ -141,14 +141,23 @@ export const getResolvedBuildNumber = (): string => {
     Number(appBuild) || 0,
     Number(nativeBuild) || 0,
     Number(expoBuild) || 0,
-    332,
+    333,
   );
   return String(resolved);
 };
 
 export const BUILD_NUMBER = getResolvedBuildNumber();
 
-export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.12 Release Notes (Dec 06, 2026)
+export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.13 Release Notes (Dec 06, 2026)
+
+**Build:** 333 | **Target:** Android 6.0+ (ARM64 & Universal)
+
+#### 🎛️ Category Sort Toggles & Reader Navigation Fixes
+- **3 Combinable Sort Toggles Across All Providers:** Added **Rating**, **Views**, and **📚 Ch+ (Multi-Chapters)** toggles to every category screen across all providers (no longer hidden when a provider omits ratings/views). Any 1, 2, or all 3 toggles can be active together, placing multi-chapter comics on top in decreasing chapter count order and preserving full pagination to the last page.
+- **Zero-Flicker Portrait Exit:** Fixed the landscape-to-portrait flicker when pressing Back from Portrait mode while holding the phone horizontally.
+- **Single-Press System Back Exit:** Fixed Android's swipe-up system Back button taking 2–3 presses to exit the reader while keeping system bars hidden during reading.
+
+### 🌟 Vega Komix v6.2.12 Release Notes (Dec 06, 2026)
 
 **Build:** 332 | **Target:** Android 6.0+ (ARM64 & Universal)
 
