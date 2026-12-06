@@ -330,9 +330,12 @@ export class ProviderManager {
         if (directChapters.length > 0) {
           chapterUpdateTracker.recordChapterListSnapshot(link, directChapters);
         } else if (Array.isArray(meta.linkList) && meta.linkList.length > 0) {
+          const firstDirect = meta.linkList[0]?.directLinks;
           const isSinglePlaceholder =
             meta.linkList.length === 1 && Boolean(meta.linkList[0]?.episodesLink);
-          if (!isSinglePlaceholder) {
+          if (Array.isArray(firstDirect) && firstDirect.length > 0) {
+            chapterUpdateTracker.recordChapterListSnapshot(link, firstDirect);
+          } else if (!isSinglePlaceholder) {
             const mapped = meta.linkList.map((entry, idx) => ({
               id: entry.episodesLink || entry.directLinks?.[0]?.link || `${link}#${idx}`,
               link: entry.episodesLink || entry.directLinks?.[0]?.link,

@@ -62,10 +62,30 @@ class LibraryUpdateChecker {
                 clearTimeout(timeoutId);
               }
 
-              const rawChapters = meta?.chapters || meta?.linkList || [];
+              const directLinks =
+                Array.isArray(meta?.linkList) &&
+                meta.linkList.length > 0 &&
+                Array.isArray(meta.linkList[0]?.directLinks)
+                  ? meta.linkList[0].directLinks
+                  : [];
+              const rawChapters =
+                Array.isArray(meta?.chapters) && meta.chapters.length > 0
+                  ? meta.chapters
+                  : directLinks.length > 0
+                  ? directLinks
+                  : meta?.linkList || [];
               let currentTotalChapters = Array.isArray(rawChapters)
                 ? rawChapters.length
                 : 0;
+              if (
+                currentTotalChapters > 0 &&
+                (Boolean(meta?.chapters?.length) || directLinks.length > 0)
+              ) {
+                chapterUpdateTracker.recordChapterListSnapshot(
+                  item.link,
+                  rawChapters,
+                );
+              }
 
               // Some providers return a single placeholder entry from
               // getMeta (e.g. MangaDex returns one "Chapters" linkList row)
