@@ -153,11 +153,8 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
     if (unreadCount > 0) {
       return {text: `+${unreadCount}`};
     }
-    if (showNewBadge) {
-      return {text: 'NEW'};
-    }
     return null;
-  }, [showNewBadge, unreadCount]);
+  }, [unreadCount]);
 
   const rawUri = extractThumbnailUrl(props);
   const upgradedUrl = useMemo(() => upgradeThumbnailUrl(rawUri), [rawUri]);
@@ -270,6 +267,15 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
             {altTitle}
           </AppText>
         ) : null}
+
+        {/* Green +X New Chapters Badge at bottom-left corner */}
+        {badgeInfo ? (
+          <View style={styles.neonBadgeContainer}>
+            <AppText role="labelSmallEmphasized" style={styles.neonBadgeText}>
+              {badgeInfo.text}
+            </AppText>
+          </View>
+        ) : null}
       </View>
     );
   }
@@ -291,6 +297,16 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
           imageStyle,
         ]}
       />
+      {hasChapterUpdates && <View pointerEvents="none" style={styles.updatedLeftStrip} />}
+
+      {/* Green +X New Chapters Badge at bottom-left corner */}
+      {badgeInfo ? (
+        <View style={styles.neonBadgeContainer}>
+          <AppText role="labelSmallEmphasized" style={styles.neonBadgeText}>
+            {badgeInfo.text}
+          </AppText>
+        </View>
+      ) : null}
     </View>
   );
 };
@@ -328,14 +344,14 @@ const styles = StyleSheet.create({
   },
   neonBadgeContainer: {
     position: 'absolute',
-    top: 6,
-    right: 6,
+    bottom: 6,
+    left: 6,
     backgroundColor: '#16a34a',
     borderWidth: 1,
     borderColor: '#4ade80',
-    borderRadius: 8,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
     zIndex: 10,
     shadowColor: '#22c55e',
     shadowOpacity: 0.55,
@@ -346,7 +362,7 @@ const styles = StyleSheet.create({
   neonBadgeText: {
     color: '#FFFFFF',
     fontWeight: '800',
-    fontSize: 10.5,
+    fontSize: 10,
     letterSpacing: 0.2,
   },
 });
