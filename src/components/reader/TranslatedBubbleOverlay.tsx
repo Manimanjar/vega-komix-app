@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import AppText from '../ui/Text';
+import {settingsStorage} from '../../lib/storage';
 import type {TranslatedBubble} from '../../lib/translator/mangaTranslatorEngine';
 
 export interface TranslatedBubbleOverlayProps {
@@ -16,6 +17,7 @@ export interface TranslatedBubbleOverlayProps {
   renderedWidth: number;
   renderedHeight: number;
   visible?: boolean;
+  bubbleStyle?: 'autoMatch' | 'whiteBubble' | 'darkBox';
   onRetryBubble?: (bubble: TranslatedBubble) => void;
 }
 
@@ -23,6 +25,7 @@ interface SingleBubbleProps {
   bubble: TranslatedBubble;
   renderedWidth: number;
   renderedHeight: number;
+  bubbleStyle: 'autoMatch' | 'whiteBubble' | 'darkBox';
   onPress: (bubble: TranslatedBubble) => void;
 }
 
@@ -30,19 +33,34 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
   bubble,
   renderedWidth,
   renderedHeight,
+  bubbleStyle,
   onPress,
 }) => {
-  // Lock strictly to original text bounding box (+1.5px micro-pad to mask stroke edges)
+  // Lock to original text bounding box with proportional stroke-coverage padding
+  // so 100% of original glyph edges/outlines are masked underneath.
   const rawW = bubble.box.wRatio * renderedWidth;
   const rawH = bubble.box.hRatio * renderedHeight;
-  const padX = 1.5;
-  const padY = 1.5;
+  const padX = Math.max(3, Math.round(rawH * 0.08));
+  const padY = Math.max(2, Math.round(rawH * 0.08));
 
-  const width = Math.min(renderedWidth, Math.max(rawW + padX * 2, 12));
-  const height = Math.min(renderedHeight, Math.max(rawH + padY * 2, 10));
+  const width = Math.min(renderedWidth, Math.max(rawW + padX * 2, 14));
+  const height = Math.min(renderedHeight, Math.max(rawH + padY * 2, 12));
   const left = Math.max(0, Math.min(renderedWidth - width, bubble.box.xRatio * renderedWidth - padX));
   const top = Math.max(0, Math.min(renderedHeight - height, bubble.box.yRatio * renderedHeight - padY));
   const borderRadius = Math.min(6, Math.max(2, Math.round(Math.min(width, height) * 0.14)));
+
+  const resolvedColors = useMemo(() => {
+    if (bubbleStyle === 'darkBox') {
+      return {bg: '#141418', fg: '#FFFFFF'};
+    }
+    if (bubbleStyle === 'whiteBubble') {
+      return {bg: '#FAF9F6', fg: '#111115'};
+    }
+    return {
+      bg: bubble.bgColor || '#FAF9F6',
+      fg: bubble.textColor || '#111115',
+    };
+  }, [bubbleStyle, bubble.bgColor, bubble.textColor]);
 
   // Match original OCR font size directly, letting adjustsFontSizeToFit shrink only if needed
   const fontSize = useMemo(() => {
@@ -91,16 +109,18 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
           width,
           height,
           borderRadius,
+          backgroundColor: resolvedColors.bg,
         },
       ]}>
       <AppText
         role="labelSmall"
         adjustsFontSizeToFit
-        minimumFontScale={0.4}
+        minimumFontScale={0.35}
         style={[
           styles.bubbleText,
           textStyleVariant,
           {
+            color: resolvedColors.fg,
             fontSize,
             lineHeight,
           },
@@ -116,8 +136,10 @@ export const TranslatedBubbleOverlay: React.FC<TranslatedBubbleOverlayProps> = R
   renderedWidth,
   renderedHeight,
   visible = true,
+  bubbleStyle,
   onRetryBubble,
 }) => {
+  const effectiveBubbleStyle = bubbleStyle || settingsStorage.getTranslationBubbleStyle();
   const [selectedBubble, setSelectedBubble] = useState<TranslatedBubble | null>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
 
@@ -151,6 +173,7 @@ export const TranslatedBubbleOverlay: React.FC<TranslatedBubbleOverlayProps> = R
           bubble={bubble}
           renderedWidth={renderedWidth}
           renderedHeight={renderedHeight}
+          bubbleStyle={effectiveBubbleStyle}
           onPress={handleBubblePress}
         />
       ))}
