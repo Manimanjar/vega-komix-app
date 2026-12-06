@@ -55,6 +55,7 @@ export interface AutoHeightComicPageProps {
   cropWhiteBorders?: boolean;
   translateEnabled?: boolean;
   translationBubbles?: TranslatedBubble[];
+  translationError?: string;
   onRetryTranslation?: (pageIndex: number) => void;
   onPageMeasured?: (index: number, height: number) => void;
   /** Called when this page's image has decoded (for chapter load progress). */
@@ -75,6 +76,7 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
   reloadKey = 0,
   translateEnabled = false,
   translationBubbles,
+  translationError,
   onRetryTranslation,
   onPageMeasured,
   onPageLoaded,
@@ -258,6 +260,18 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
             renderedHeight={Math.ceil(pageHeight)}
             visible={true}
           />
+        )}
+
+        {/* Translation Error Retry Pill */}
+        {translateEnabled && translationError && (!translationBubbles || translationBubbles.length === 0) && (
+          <Pressable
+            onPress={() => onRetryTranslation?.(index)}
+            style={styles.translateErrorPill}>
+            <MaterialCommunityIcons name="translate-off" size={12} color="#FF8A80" />
+            <AppText role="labelSmall" style={{color: '#FFFFFF', fontSize: 10, fontWeight: '700'}}>
+              Translation failed • Tap to retry
+            </AppText>
+          </Pressable>
         )}
       </Animated.View>
 
@@ -726,7 +740,12 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
 
   const renderItem = useCallback(
     ({item, index}: {item: ReaderPageItem; index: number}) => {
-      const bubbles = pageTranslations?.[index]?.bubbles;
+      const pageTrans = pageTranslations?.[index];
+      const bubbles = pageTrans?.bubbles;
+      const translationError =
+        pageTrans?.status === 'error'
+          ? pageTrans.errorMessage || 'Translation failed'
+          : undefined;
       return (
         <AutoHeightComicPage
           item={item}
@@ -740,6 +759,7 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
           cropWhiteBorders={cropWhiteBorders}
           translateEnabled={translateEnabled}
           translationBubbles={bubbles}
+          translationError={translationError}
           onRetryTranslation={onRetryTranslation}
           onPageMeasured={handlePageMeasured}
           onPageLoaded={onPageLoaded}
@@ -1026,5 +1046,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 16,
+  },
+  translateErrorPill: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(20, 20, 24, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 82, 82, 0.45)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    zIndex: 8,
   },
 });
