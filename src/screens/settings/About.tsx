@@ -126,7 +126,7 @@ export const getResolvedVersion = (): string => {
   if (pkgVer && nativeVer) {
     return compareVersions(nativeVer, pkgVer) ? pkgVer : nativeVer;
   }
-  return pkgVer || nativeVer || expoVer || '6.2.14';
+  return pkgVer || nativeVer || expoVer || '6.2.15';
 };
 
 export const CURRENT_VERSION = getResolvedVersion();
@@ -141,14 +141,22 @@ export const getResolvedBuildNumber = (): string => {
     Number(appBuild) || 0,
     Number(nativeBuild) || 0,
     Number(expoBuild) || 0,
-    334,
+    335,
   );
   return String(resolved);
 };
 
 export const BUILD_NUMBER = getResolvedBuildNumber();
 
-export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.14 Release Notes (Dec 06, 2026)
+export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.15 Release Notes (Dec 06, 2026)
+
+**Build:** 335 | **Target:** Android 6.0+ (ARM64 & Universal)
+
+#### 🟢 Green Chapter-Update Strip & Bottom-Left \`+X\` Badge Fix
+- **Bottom-Left \`+X\` Badge & Green Update Strip:** Restored the green left update strip and green border on updated comics and moved the \`+X\` new-chapters badge to the **bottom-left corner** so it never collides with top-right ratings or bottom-right chapter counts.
+- **Fixed \`directLinks\` Update Detection:** Fixed \`libraryUpdateChecker.ts\` and \`ProviderManager.ts\` to unwrap \`meta.linkList[0].directLinks\` when counting chapters and recording snapshots, so multi-chapter comics from \`linkList\` providers accurately trigger the green strip and \`+X\` badge when new chapters arrive.
+
+### 🌟 Vega Komix v6.2.14 Release Notes (Dec 06, 2026)
 
 **Build:** 334 | **Target:** Android 6.0+ (ARM64 & Universal)
 
