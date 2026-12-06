@@ -43,13 +43,13 @@ class InstantChapterLauncher {
   }
 
   /**
-   * Preloads the first 4 page image assets into disk/memory cache with resolved headers using ExpoImage
+   * Preloads the first 6 page image assets into disk/memory cache with resolved headers using ExpoImage
    */
   preloadPageImages(pages: PageImage[]): void {
     if (!Array.isArray(pages) || pages.length === 0) return;
 
-    // Preload first 4 pages immediately
-    const targetPages = pages.slice(0, 4);
+    // Preload first 6 pages immediately in parallel
+    const targetPages = pages.slice(0, 6);
     for (const page of targetPages) {
       const rawUrl = page.imageUrl || (page as any).url || (page as any).link || '';
       if (!rawUrl || this.preloadedUrls.has(rawUrl)) continue;
