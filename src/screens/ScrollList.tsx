@@ -161,18 +161,9 @@ const ScrollListCard = memo(({
     (item as any).chapterCount > 0
       ? (item as any).chapterCount
       : undefined;
-  const pageCount =
-    typeof (item as any).pageCount === 'number' &&
-    (item as any).pageCount > 0
-      ? (item as any).pageCount
-      : undefined;
   const bottomRightText =
-    chapterCount && chapterCount > 1
+    typeof chapterCount === 'number' && chapterCount > 0
       ? `${chapterCount}Ch`
-      : pageCount
-      ? `${pageCount}P`
-      : chapterCount === 1
-      ? '1Ch'
       : undefined;
 
   const listWidth = itemRatio > 1.2 ? 110 : LIST_POSTER_WIDTH;
@@ -538,13 +529,12 @@ const ScrollList = ({ route }: Props): React.ReactElement => {
           }}
         />
       </View>
-      {/* Sort Toggle Switches: ON (right) = High -> Low, OFF (left) = Low -> High */}
+      {/* Sort Toggle Switches: single parallel horizontal row, no Reset button */}
       {hasSortableData ? (
         <View
           style={{
             flexDirection: 'row',
             alignItems: 'center',
-            flexWrap: 'wrap',
             gap: 10,
             paddingHorizontal: 4,
             paddingBottom: 12,
@@ -580,84 +570,91 @@ const ScrollList = ({ route }: Props): React.ReactElement => {
                 onPress={() => {
                   if (!isActive) {
                     setSort(item.descMode);
+                  } else if (isDesc) {
+                    setSort(item.ascMode);
                   } else {
-                    setSort(isDesc ? item.ascMode : item.descMode);
+                    setSort('default');
                   }
                 }}
                 accessibilityRole="switch"
-                accessibilityState={{checked: switchOn}}
-                accessibilityLabel={`${item.label} sort ${switchOn ? 'High to Low' : 'Low to High'}`}
+                accessibilityState={{checked: isActive}}
+                accessibilityLabel={`${item.label} sort ${isDesc ? 'High to Low' : isAsc ? 'Low to High' : 'Off'}`}
                 style={{
+                  flex: 1,
                   flexDirection: 'row',
                   alignItems: 'center',
-                  gap: 8,
+                  justifyContent: 'space-between',
                   backgroundColor: isActive
                     ? colors.primaryContainer
                     : colors.surfaceContainerHigh,
                   borderColor: isActive ? colors.primary : colors.outlineVariant,
                   borderWidth: 1,
                   borderRadius: 20,
-                  paddingLeft: 10,
-                  paddingRight: 8,
-                  paddingVertical: 5,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
                 }}>
-                <MaterialCommunityIcons
-                  name={item.icon as any}
-                  size={14}
-                  color={isActive ? item.accentColor : colors.onSurfaceVariant}
-                />
-                <AppText
-                  role="labelSmallEmphasized"
-                  style={{
-                    color: isActive ? colors.onPrimaryContainer : colors.onSurface,
-                    fontWeight: '700',
-                    fontSize: 12,
-                  }}>
-                  {item.label}
-                </AppText>
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 2,
-                    backgroundColor: 'rgba(0,0,0,0.22)',
-                    borderRadius: 8,
-                    paddingHorizontal: 5,
-                    paddingVertical: 1,
-                  }}>
+                <View style={{flexDirection: 'row', alignItems: 'center', gap: 5}}>
                   <MaterialCommunityIcons
-                    name={isAsc ? 'arrow-up' : 'arrow-down'}
-                    size={11}
+                    name={item.icon as any}
+                    size={14}
                     color={isActive ? item.accentColor : colors.onSurfaceVariant}
                   />
                   <AppText
-                    role="labelSmall"
+                    role="labelSmallEmphasized"
+                    numberOfLines={1}
                     style={{
-                      color: isActive ? '#FFFFFF' : colors.onSurfaceVariant,
-                      fontSize: 10,
+                      color: isActive ? colors.onPrimaryContainer : colors.onSurface,
                       fontWeight: '700',
+                      fontSize: 12,
                     }}>
-                    {isAsc ? 'Low' : 'High'}
+                    {item.label}
                   </AppText>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 1,
+                      backgroundColor: 'rgba(0,0,0,0.22)',
+                      borderRadius: 7,
+                      paddingHorizontal: 4,
+                      paddingVertical: 1,
+                    }}>
+                    <MaterialCommunityIcons
+                      name={isAsc ? 'arrow-up' : 'arrow-down'}
+                      size={10}
+                      color={isActive ? item.accentColor : colors.onSurfaceVariant}
+                    />
+                    <AppText
+                      role="labelSmall"
+                      style={{
+                        color: isActive ? '#FFFFFF' : colors.onSurfaceVariant,
+                        fontSize: 9.5,
+                        fontWeight: '700',
+                      }}>
+                      {isAsc ? 'Low' : 'High'}
+                    </AppText>
+                  </View>
                 </View>
-                {/* Toggle Switch Track + Thumb (Right = ON / High->Low, Left = OFF / Low->High) */}
+                {/* Toggle Switch Track + Thumb (Right = ON / High->Low, Left = OFF) */}
                 <View
                   style={{
-                    width: 34,
-                    height: 19,
-                    borderRadius: 10,
+                    width: 32,
+                    height: 18,
+                    borderRadius: 9,
                     backgroundColor: switchOn
                       ? colors.primary
-                      : 'rgba(255, 255, 255, 0.18)',
+                      : isAsc
+                      ? 'rgba(255, 255, 255, 0.32)'
+                      : 'rgba(255, 255, 255, 0.16)',
                     padding: 2,
                     justifyContent: 'center',
                     alignItems: switchOn ? 'flex-end' : 'flex-start',
                   }}>
                   <View
                     style={{
-                      width: 15,
-                      height: 15,
-                      borderRadius: 7.5,
+                      width: 14,
+                      height: 14,
+                      borderRadius: 7,
                       backgroundColor: '#FFFFFF',
                     }}
                   />
@@ -665,33 +662,6 @@ const ScrollList = ({ route }: Props): React.ReactElement => {
               </Pressable>
             );
           })}
-
-          {sort !== 'default' ? (
-            <Pressable
-              onPress={() => setSort('default')}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 4,
-                backgroundColor: colors.surfaceContainerHigh,
-                borderColor: colors.outlineVariant,
-                borderWidth: 1,
-                borderRadius: 16,
-                paddingHorizontal: 10,
-                paddingVertical: 6,
-              }}>
-              <MaterialCommunityIcons
-                name="close"
-                size={13}
-                color={colors.onSurfaceVariant}
-              />
-              <AppText
-                role="labelSmall"
-                style={{color: colors.onSurfaceVariant, fontSize: 11.5}}>
-                Reset
-              </AppText>
-            </Pressable>
-          ) : null}
         </View>
       ) : null}
       <View className="flex-1 w-full">

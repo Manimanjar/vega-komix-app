@@ -183,11 +183,9 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
     const activeTag = ratingTag;
     const effectiveBottomRight = React.useMemo(() => {
       if (bottomRightLabel && bottomRightLabel.trim()) return bottomRightLabel.trim();
-      if (typeof chapterCount === 'number' && chapterCount > 1) return `${chapterCount}Ch`;
-      if (typeof pageCount === 'number' && pageCount > 0) return `${pageCount}P`;
-      if (typeof chapterCount === 'number' && chapterCount === 1) return '1Ch';
+      if (typeof chapterCount === 'number' && chapterCount > 0) return `${chapterCount}Ch`;
       return undefined;
-    }, [bottomRightLabel, chapterCount, pageCount]);
+    }, [bottomRightLabel, chapterCount]);
     const focusBorderColor = useTVFocusBorderColor();
     const normalizedType = (contentType || '').toLowerCase();
     const typeBadge = React.useMemo(() => {
@@ -312,6 +310,35 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                     borderWidth: selected ? 2 : 0,
                     borderColor: selected ? colors.primary : 'transparent',
                   }}>
+                  {effectivePoster ? (
+                    <ComicThumbnail
+                      source={effectivePoster}
+                      contentFit="cover"
+                      aspectRatio={activeAspectRatio}
+                      borderRadius={activeBorderRadius}
+                      altTitle={title}
+                      width="100%"
+                      newChaptersCount={newChaptersCount}
+                      isNew={isNew || tag === 'NEW' || cornerTag === 'NEW'}
+                      comicLink={comicLink}
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        alignItems: 'center',
+                        aspectRatio: activeAspectRatio,
+                        backgroundColor: colors.surfaceContainerHighest,
+                        justifyContent: 'center',
+                        width: selected ? width - 8 : width,
+                      }}>
+                      <AppText
+                        role="headlineMediumEmphasized"
+                        style={{color: colors.onSurfaceVariant}}>
+                        {title.slice(0, 1).toUpperCase()}
+                      </AppText>
+                    </View>
+                  )}
+
                   {badge != null ? (
                     <View
                       style={{
@@ -322,7 +349,8 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                         borderRadius: Math.min(8, activeBorderRadius),
                         paddingHorizontal: 7,
                         paddingVertical: 2,
-                        zIndex: 5,
+                        zIndex: 10,
+                        elevation: 6,
                         borderWidth: 1,
                         borderColor: colors.outlineVariant,
                       }}>
@@ -344,18 +372,18 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                         right: 6,
                         borderRadius: Math.min(8, activeBorderRadius),
                         overflow: 'hidden',
-                        zIndex: 5,
+                        zIndex: 10,
                         shadowColor: '#000',
                         shadowOffset: {width: 0, height: 2},
                         shadowOpacity: 0.35,
                         shadowRadius: 4,
-                        elevation: 4,
+                        elevation: 6,
                       }}>
                       <BlurView
                         intensity={45}
                         tint="systemMaterialDark"
                         style={{
-                          backgroundColor: 'rgba(255, 255, 255, 0.20)',
+                          backgroundColor: 'rgba(0, 0, 0, 0.45)',
                           paddingHorizontal: 7,
                           paddingVertical: 2.5,
                         }}>
@@ -390,7 +418,8 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                         height: 22,
                         alignItems: 'center',
                         justifyContent: 'center',
-                        zIndex: 5,
+                        zIndex: 11,
+                        elevation: 7,
                         borderWidth: 1,
                         borderColor: selected
                           ? colors.primary
@@ -405,35 +434,6 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                       ) : null}
                     </View>
                   ) : null}
-
-                  {effectivePoster ? (
-                    <ComicThumbnail
-                      source={effectivePoster}
-                      contentFit="cover"
-                      aspectRatio={activeAspectRatio}
-                      borderRadius={activeBorderRadius}
-                      altTitle={title}
-                      width="100%"
-                      newChaptersCount={newChaptersCount}
-                      isNew={isNew || tag === 'NEW' || cornerTag === 'NEW'}
-                      comicLink={comicLink}
-                    />
-                  ) : (
-                    <View
-                      style={{
-                        alignItems: 'center',
-                        aspectRatio: activeAspectRatio,
-                        backgroundColor: colors.surfaceContainerHighest,
-                        justifyContent: 'center',
-                        width: selected ? width - 8 : width,
-                      }}>
-                      <AppText
-                        role="headlineMediumEmphasized"
-                        style={{color: colors.onSurfaceVariant}}>
-                        {title.slice(0, 1).toUpperCase()}
-                      </AppText>
-                    </View>
-                  )}
                   {typeBadge ? (
                     <View
                       style={{

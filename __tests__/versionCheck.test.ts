@@ -43,14 +43,14 @@ describe('Version & In-App Update Engine', () => {
 
   describe('Application metadata consistency', () => {
     it('synchronizes version between package.json, app.json, and CURRENT_VERSION', () => {
-      expect(pkg.version).toBe('6.2.7');
-      expect(appConfig.expo.version).toBe('6.2.7');
-      expect(CURRENT_VERSION).toBe('6.2.7');
+      expect(pkg.version).toBe('6.2.8');
+      expect(appConfig.expo.version).toBe('6.2.8');
+      expect(CURRENT_VERSION).toBe('6.2.8');
     });
 
     it('synchronizes versionCode between app.json and BUILD_NUMBER', () => {
-      expect(appConfig.expo.android.versionCode).toBe(327);
-      expect(BUILD_NUMBER).toBe('327');
+      expect(appConfig.expo.android.versionCode).toBe(328);
+      expect(BUILD_NUMBER).toBe('328');
     });
   });
 });

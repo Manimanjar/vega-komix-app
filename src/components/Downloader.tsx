@@ -124,6 +124,7 @@ export interface DownloaderProps {
   infoUrl?: string;
   quickDownload?: boolean;
   skip?: any[];
+  compact?: boolean;
 }
 
 const DownloadComponent = ({
@@ -141,6 +142,7 @@ const DownloadComponent = ({
   background,
   synopsis,
   infoUrl,
+  compact = false,
 }: DownloaderProps) => {
   const navigation = useNavigation<any>();
   const colors = useM3Colors();
@@ -326,11 +328,23 @@ const DownloadComponent = ({
     }
   };
 
+  const btnSize = compact ? 34 : 48;
+  const iconSize = compact ? 18 : 22;
+  const checkSize = compact ? 20 : 24;
+  const loaderSize = compact ? 22 : 35;
+
   return (
     <View
       collapsable={false}
-      className="h-12 w-12 flex-row items-center justify-center rounded-full"
-      style={{ backgroundColor: LEGACY_TERTIARY_BACKGROUND }}>
+      style={{
+        height: btnSize,
+        width: btnSize,
+        borderRadius: btnSize / 2,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: LEGACY_TERTIARY_BACKGROUND,
+      }}>
       {isTV ? (
         <TVFocusable
           ref={downloadButtonRef}
@@ -342,15 +356,15 @@ const DownloadComponent = ({
               ? 'Downloaded chapter. Tap to manage.'
               : 'Download chapter'
           }
-          borderRadius={24}
+          borderRadius={btnSize / 2}
           focusScale={1.15}
           focusBorderColor={focusBorderColor}
           onPress={handleDownloadPress}
           onLongPress={handleDownloadPress}
           style={{
-            height: 48,
-            width: 48,
-            borderRadius: 24,
+            height: btnSize,
+            width: btnSize,
+            borderRadius: btnSize / 2,
             alignItems: 'center',
             justifyContent: 'center',
           }}>
@@ -361,11 +375,11 @@ const DownloadComponent = ({
               color={primary}
             />
           ) : loading ? (
-            <LoadingIndicator size={28} color={primary} />
+            <LoadingIndicator size={loaderSize} color={primary} />
           ) : isCompleted ? (
-            <MaterialIcons name="check-circle" size={24} color={primary} />
+            <MaterialIcons name="check-circle" size={checkSize} color={primary} />
           ) : (
-            <Octicons name="download" size={22} color={primary} />
+            <Octicons name="download" size={iconSize} color={primary} />
           )}
         </TVFocusable>
       ) : isDownloading ? (
@@ -373,7 +387,7 @@ const DownloadComponent = ({
           accessibilityRole="button"
           accessibilityLabel="Download in progress. Tap to manage."
           onPress={showActiveDialog}
-          className="h-12 w-12 items-center justify-center">
+          style={{height: btnSize, width: btnSize, alignItems: 'center', justifyContent: 'center'}}>
           <DownloadProgress
             downloadedBytes={activeDownload?.downloadedBytes ?? 0}
             totalBytes={activeDownload?.totalBytes ?? 0}
@@ -384,11 +398,11 @@ const DownloadComponent = ({
         <TouchableOpacity
           disabled={loading}
           onPress={showCompletedDialog}
-          className="h-12 w-12 items-center justify-center">
+          style={{height: btnSize, width: btnSize, alignItems: 'center', justifyContent: 'center'}}>
           {loading ? (
-            <LoadingIndicator size={35} color={primary} />
+            <LoadingIndicator size={loaderSize} color={primary} />
           ) : (
-            <MaterialIcons name="check-circle" size={24} color={primary} />
+            <MaterialIcons name="check-circle" size={checkSize} color={primary} />
           )}
         </TouchableOpacity>
       ) : (
@@ -398,11 +412,11 @@ const DownloadComponent = ({
           focusable={!loading}
           isTVSelectable={!loading}
           onPress={handleDownloadPress}
-          className="h-12 w-12 items-center justify-center">
+          style={{height: btnSize, width: btnSize, alignItems: 'center', justifyContent: 'center'}}>
           {loading ? (
-            <LoadingIndicator size={35} color={primary} />
+            <LoadingIndicator size={loaderSize} color={primary} />
           ) : (
-            <Octicons name="download" size={22} color={primary} />
+            <Octicons name="download" size={iconSize} color={primary} />
           )}
         </Pressable>
       )}

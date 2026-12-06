@@ -288,6 +288,19 @@ const ChapterList: React.FC<ChapterListProps> = ({
         Boolean((item as any).isNew) ||
         newChapterIds.has(extractChapterId(item, index));
 
+      const chPageCount =
+        typeof (item as any).pageCount === 'number' && (item as any).pageCount > 0
+          ? (item as any).pageCount
+          : typeof (item as any).totalPages === 'number' && (item as any).totalPages > 0
+          ? (item as any).totalPages
+          : progress && progress.duration > 0 && progress.duration !== 100
+          ? Math.round(progress.duration)
+          : undefined;
+      const baseChapterTitle = item.title || `Chapter ${chNum}`;
+      const displayChapterTitle = chPageCount
+        ? `${baseChapterTitle} (${chPageCount}P)`
+        : baseChapterTitle;
+
       return (
         <Pressable
           onPress={() => onChapterPress(item, index, filteredChapters)}
@@ -302,6 +315,7 @@ const ChapterList: React.FC<ChapterListProps> = ({
             }
           }}
           style={({pressed}) => ({
+            width: '100%',
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -330,20 +344,20 @@ const ChapterList: React.FC<ChapterListProps> = ({
               onPress={() => toggleReadStatus(item)}
               hitSlop={{top: 10, bottom: 10, left: 10, right: 10}}
               style={{
-                width: 36,
-                height: 36,
-                borderRadius: 18,
+                width: 34,
+                height: 34,
+                borderRadius: 17,
                 alignItems: 'center',
                 justifyContent: 'center',
                 backgroundColor: isRead
                   ? 'rgba(76, 175, 80, 0.15)'
                   : colors.surfaceContainerHighest,
-                marginRight: 12,
+                marginRight: 10,
                 flexShrink: 0,
               }}>
               <MaterialCommunityIcons
                 name={isRead ? 'eye-check' : 'eye-outline'}
-                size={20}
+                size={18}
                 color={isRead ? '#4CAF50' : colors.onSurfaceVariant}
               />
             </TouchableOpacity>
@@ -363,7 +377,7 @@ const ChapterList: React.FC<ChapterListProps> = ({
                     fontSize: 15,
                     fontWeight: '600',
                   }}>
-                  {item.title || `Chapter ${chNum}`}
+                  {displayChapterTitle}
                 </AppText>
                 {isChapterNew && (
                   <View
@@ -482,18 +496,18 @@ const ChapterList: React.FC<ChapterListProps> = ({
             </View>
           </View>
 
-          {/* Right side: Compact Download icon button parallel to chapter name */}
+          {/* Right side: Compact Download icon button aligned vertically on far right */}
           <View
             style={{
-              marginLeft: 8,
+              marginLeft: 10,
               width: 34,
               height: 34,
               flexShrink: 0,
               alignItems: 'center',
               justifyContent: 'center',
-              transform: [{scale: 0.78}],
             }}>
             <Downloader
+              compact={true}
               downloadId={downloadId}
               episodeIndex={index}
               providerValue={providerValue}

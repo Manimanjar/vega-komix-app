@@ -97,7 +97,14 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   useWindowDimensions();
 
   const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(linkIndex);
-  const [currentPageIndex, setCurrentPageIndex] = useState<number>(0);
+  const [currentPageIndex, setCurrentPageIndex] = useState<number>(() => {
+    const targetLink = infoUrl || episodeList[linkIndex]?.link || '';
+    const saved = targetLink ? getStoredReaderProgress(targetLink) : null;
+    if (saved && saved.chapterIndex === linkIndex && saved.currentPageIndex > 0) {
+      return saved.currentPageIndex;
+    }
+    return 0;
+  });
   const [pages, setPages] = useState<ReaderPageItem[]>([]);
   const [loadingPages, setLoadingPages] = useState<boolean>(true);
   const [pageError, setPageError] = useState<string | null>(null);
@@ -519,7 +526,14 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
           };
         };
 
-        if (rawPages.length <= 5) {
+        const targetLinkForResume = infoUrl || chapterLink;
+        const savedForResume = targetLinkForResume ? getStoredReaderProgress(targetLinkForResume) : null;
+        const resumePageIdx =
+          savedForResume && savedForResume.chapterIndex === currentChapterIndex
+            ? savedForResume.currentPageIndex
+            : 0;
+
+        if (rawPages.length <= 5 || resumePageIdx >= 5) {
           const normalized = rawPages.map(normalize);
           setPages(normalized);
           setLoadingPages(false);

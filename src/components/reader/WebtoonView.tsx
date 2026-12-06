@@ -562,6 +562,30 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
     }
   }, [sliderJumpTarget]);
 
+  const didInitialResumeJump = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (pages.length === 0) {
+      didInitialResumeJump.current = false;
+      return;
+    }
+    if (!didInitialResumeJump.current && currentPageIndex > 0 && currentPageIndex < pages.length) {
+      didInitialResumeJump.current = true;
+      lastReportedIndex.current = currentPageIndex;
+      jumpToPageRef.current(currentPageIndex);
+      const t1 = setTimeout(() => {
+        if (!isUserScrolling.current) jumpToPageRef.current(currentPageIndex);
+      }, 150);
+      const t2 = setTimeout(() => {
+        if (!isUserScrolling.current) jumpToPageRef.current(currentPageIndex);
+      }, 400);
+      return () => {
+        clearTimeout(t1);
+        clearTimeout(t2);
+      };
+    }
+  }, [pages.length, currentPageIndex]);
+
   // Sync scroll to index when currentPageIndex is changed externally (e.g. from chapter change or resume).
   // Never during a rotation: the re-anchor owns the scroll position until
   // the layout settles, and an external jump mid-transition is what used
