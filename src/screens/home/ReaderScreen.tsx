@@ -73,6 +73,7 @@ import CrashGuardBoundary from '../../components/CrashGuardBoundary';
 import {
   mangaTranslatorEngine,
   type PageTranslationResult,
+  type TranslationEngineState,
   type TranslationStatus,
 } from '../../lib/translator/mangaTranslatorEngine';
 import {needsTitleTranslation} from '../../lib/translator/titleTranslator';
@@ -260,13 +261,22 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     () => (settings.liveTranslateEnabled ?? false) || isForeignComic,
   );
   const [translationStatus, setTranslationStatus] = useState<TranslationStatus>('idle');
+  const [translationEngineState, setTranslationEngineState] = useState<TranslationEngineState>(() =>
+    mangaTranslatorEngine.getEngineState(),
+  );
   const [pageTranslations, setPageTranslations] = useState<Record<number, PageTranslationResult>>({});
   const [reloadKey, setReloadKey] = useState<number>(0);
   const [sliderJumpTarget, setSliderJumpTarget] = useState<{index: number; timestamp: number} | null>(null);
+  const lastFallbackToastRef = useRef<string | null>(null);
 
   useEffect(() => {
-    return mangaTranslatorEngine.subscribeStatus((status) => {
-      setTranslationStatus(status);
+    return mangaTranslatorEngine.subscribeEngineState((state) => {
+      setTranslationStatus(state.status);
+      setTranslationEngineState(state);
+      if (state.fallbackNotice && state.fallbackNotice !== lastFallbackToastRef.current) {
+        lastFallbackToastRef.current = state.fallbackNotice;
+        ToastAndroid.show(state.fallbackNotice, ToastAndroid.LONG);
+      }
     });
   }, []);
 
@@ -806,7 +816,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     ],
   );
 
-  // Trigger single page translation with instant MMKV cache check
+  // Trigger single page translation with instant MMKV cache check & in-flight deduplication
   const triggerPageTranslation = useCallback(
     async (pageIdx: number) => {
       if (!pages[pageIdx] || !chapterLink) return;
@@ -831,8 +841,8 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
 
       // Check instant MMKV cache first (0ms)
       const cached = mangaTranslatorEngine.getCachedPageTranslation(chapterLink, pageIdx);
-      if (cached) {
-        setPageTranslations(prev => ({...prev, [pageIdx]: cached}));
+      if (cached && cached.status !== 'error') {
+        setPageTranslations(prev => (prev[pageIdx] === cached ? prev : {...prev, [pageIdx]: cached}));
         return;
       }
 
@@ -846,13 +856,29 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
           langHint,
           page.headers,
         );
-        if (result && result.bubbles) {
+        if (result) {
           setPageTranslations(prev => ({...prev, [pageIdx]: result}));
+          if (result.status === 'error' && pageIdx === currentPageIndex) {
+            ToastAndroid.show(
+              `Translation failed: ${result.errorMessage || 'Unknown error'}`,
+              ToastAndroid.LONG,
+            );
+          }
         }
       } catch {}
     },
-    [pages, chapterLink, primaryTitle, secondaryTitle],
+    [pages, chapterLink, primaryTitle, secondaryTitle, currentPageIndex],
   );
+
+  // Cancel in-flight chapter translations only when chapter changes or screen unmounts
+  useEffect(() => {
+    setPageTranslations({});
+    return () => {
+      if (chapterLink) {
+        mangaTranslatorEngine.cancelChapterTranslations(chapterLink);
+      }
+    };
+  }, [chapterLink]);
 
   // Live Translate auto-trigger: translate current page immediately and next page in background
   useEffect(() => {
@@ -1315,6 +1341,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         turboBadgeText={turboStats.statusText}
         translateEnabled={translateEnabled}
         translationStatus={translationStatus}
+        translationEngineState={translationEngineState}
         zoomScale={settings.zoomScale}
         onZoomChange={handleZoomChange}
         onToggleTranslate={settingsStorage.isLiveTranslatorButtonEnabled() ? handleToggleTranslate : undefined}
