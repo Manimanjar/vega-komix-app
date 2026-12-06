@@ -39,6 +39,7 @@ class MainApplication : Application(), ReactApplication {
               add(DohPackage())
               add(SafCopyPackage())
               add(UriPermissionPackage())
+              add(VegaMangaOcrPackage())
           // Packages that cannot be autolinked yet can be added manually here, for example:
           // add(MyReactNativePackage())
         }
