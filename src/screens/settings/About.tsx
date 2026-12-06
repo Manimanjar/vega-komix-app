@@ -126,7 +126,7 @@ export const getResolvedVersion = (): string => {
   if (pkgVer && nativeVer) {
     return compareVersions(nativeVer, pkgVer) ? pkgVer : nativeVer;
   }
-  return pkgVer || nativeVer || expoVer || '6.2.13';
+  return pkgVer || nativeVer || expoVer || '6.2.14';
 };
 
 export const CURRENT_VERSION = getResolvedVersion();
@@ -141,14 +141,22 @@ export const getResolvedBuildNumber = (): string => {
     Number(appBuild) || 0,
     Number(nativeBuild) || 0,
     Number(expoBuild) || 0,
-    333,
+    334,
   );
   return String(resolved);
 };
 
 export const BUILD_NUMBER = getResolvedBuildNumber();
 
-export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.13 Release Notes (Dec 06, 2026)
+export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.14 Release Notes (Dec 06, 2026)
+
+**Build:** 334 | **Target:** Android 6.0+ (ARM64 & Universal)
+
+#### 🎨 Strict 2-Watermark Thumbnails & Settings Version Fix
+- **Strict 2-Watermark Rule:** Thumbnails now strictly display only the top-right rating watermark (skipped when a comic has no rating) and bottom-right total chapters count (\`XCh\`), removing all extra top-left \`NEW\`/\`+X\`/rank badges and bottom-left type tags (\`MANGA\`/\`MANHWA\`/\`COMIC\`/\`DOUJIN\`). Continue Watching progress labels remain untouched.
+- **Settings About Version Fix:** Updated \`Settings > About Vega Komix\` to display \`CURRENT_VERSION\` dynamically instead of stale \`Constants.expoConfig?.version\`.
+
+### 🌟 Vega Komix v6.2.13 Release Notes (Dec 06, 2026)
 
 **Build:** 333 | **Target:** Android 6.0+ (ARM64 & Universal)
 

@@ -30,8 +30,8 @@ describe('Version & In-App Update Engine', () => {
       // Numerical check: 10 > 2, so 6.10.0 is newer than 6.2.0
       expect(compareVersions('6.2.0', '6.10.0')).toBe(true);
       expect(compareVersions('6.10.0', '6.2.0')).toBe(false);
-      expect(compareVersions('6.2.13', '6.2.2')).toBe(false);
-      expect(compareVersions('6.2.2', '6.2.13')).toBe(true);
+      expect(compareVersions('6.2.14', '6.2.2')).toBe(false);
+      expect(compareVersions('6.2.2', '6.2.14')).toBe(true);
     });
 
     it('handles malformed or empty inputs gracefully without throwing', () => {
@@ -43,14 +43,14 @@ describe('Version & In-App Update Engine', () => {
 
   describe('Application metadata consistency', () => {
     it('synchronizes version between package.json, app.json, and CURRENT_VERSION', () => {
-      expect(pkg.version).toBe('6.2.13');
-      expect(appConfig.expo.version).toBe('6.2.13');
-      expect(CURRENT_VERSION).toBe('6.2.13');
+      expect(pkg.version).toBe('6.2.14');
+      expect(appConfig.expo.version).toBe('6.2.14');
+      expect(CURRENT_VERSION).toBe('6.2.14');
     });
 
     it('synchronizes versionCode between app.json and BUILD_NUMBER', () => {
-      expect(appConfig.expo.android.versionCode).toBe(333);
-      expect(BUILD_NUMBER).toBe('333');
+      expect(appConfig.expo.android.versionCode).toBe(334);
+      expect(BUILD_NUMBER).toBe('334');
     });
   });
 });

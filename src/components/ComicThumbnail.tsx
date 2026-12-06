@@ -270,15 +270,6 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
             {altTitle}
           </AppText>
         ) : null}
-
-        {/* Green +X New Chapters Badge or NEW Comic Badge */}
-        {badgeInfo ? (
-          <View style={styles.neonBadgeContainer}>
-            <AppText role="labelSmallEmphasized" style={styles.neonBadgeText}>
-              {badgeInfo.text}
-            </AppText>
-          </View>
-        ) : null}
       </View>
     );
   }
@@ -300,16 +291,6 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
           imageStyle,
         ]}
       />
-      {hasChapterUpdates && <View pointerEvents="none" style={styles.updatedLeftStrip} />}
-
-      {/* Green +X New Chapters Badge or NEW Comic Badge */}
-      {badgeInfo ? (
-        <View style={styles.neonBadgeContainer}>
-          <AppText role="labelSmallEmphasized" style={styles.neonBadgeText}>
-            {badgeInfo.text}
-          </AppText>
-        </View>
-      ) : null}
     </View>
   );
 };

@@ -339,32 +339,7 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                     </View>
                   )}
 
-                  {badge != null ? (
-                    <View
-                      style={{
-                        position: 'absolute',
-                        top: 6,
-                        left: 6,
-                        backgroundColor: colors.primaryContainer,
-                        borderRadius: Math.min(8, activeBorderRadius),
-                        paddingHorizontal: 7,
-                        paddingVertical: 2,
-                        zIndex: 10,
-                        elevation: 6,
-                        borderWidth: 1,
-                        borderColor: colors.outlineVariant,
-                      }}>
-                      <AppText
-                        role="labelSmallEmphasized"
-                        style={{
-                          color: colors.onPrimaryContainer,
-                          fontWeight: '800',
-                          fontSize: 11,
-                        }}>
-                        {badge}
-                      </AppText>
-                    </View>
-                  ) : activeTag != null && activeTag.trim().length > 0 ? (
+                  {activeTag != null && activeTag.trim().length > 0 ? (
                     <View
                       style={{
                         position: 'absolute',
@@ -432,35 +407,6 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                           color={colors.onPrimary}
                         />
                       ) : null}
-                    </View>
-                  ) : null}
-                  {typeBadge ? (
-                    <View
-                      style={{
-                        position: 'absolute',
-                        bottom: 6,
-                        left: 6,
-                        backgroundColor: typeBadge.bg,
-                        borderRadius: 6,
-                        paddingHorizontal: 6,
-                        paddingVertical: 2,
-                        zIndex: 5,
-                        shadowColor: '#000',
-                        shadowOffset: {width: 0, height: 1},
-                        shadowOpacity: 0.4,
-                        shadowRadius: 2,
-                        elevation: 3,
-                      }}>
-                      <AppText
-                        role="labelSmallEmphasized"
-                        style={{
-                          color: '#FFFFFF',
-                          fontWeight: '800',
-                          fontSize: 9,
-                          letterSpacing: 0.5,
-                        }}>
-                        {typeBadge.label}
-                      </AppText>
                     </View>
                   ) : null}
                   {effectiveBottomRight ? (
