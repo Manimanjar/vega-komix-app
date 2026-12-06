@@ -268,6 +268,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   const [reloadKey, setReloadKey] = useState<number>(0);
   const [sliderJumpTarget, setSliderJumpTarget] = useState<{index: number; timestamp: number} | null>(null);
   const lastFallbackToastRef = useRef<string | null>(null);
+  const userToggledTranslateRef = useRef<boolean>(false);
 
   useEffect(() => {
     return mangaTranslatorEngine.subscribeEngineState((state) => {
@@ -280,7 +281,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     });
   }, []);
 
-  // Reload persistent settings on focus (preserving portrait start & auto-translate for foreign comics)
+  // Reload persistent settings on focus (preserving portrait start & auto-translate for foreign comics unless user toggled)
   useFocusEffect(
     useCallback(() => {
       const refreshed = getEffectiveSettings();
@@ -288,15 +289,18 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         ...refreshed,
         orientationMode: prev.orientationMode || 'portrait',
       }));
-      if (isForeignComic) {
-        setTranslateEnabled(true);
-      } else if (typeof refreshed.liveTranslateEnabled === 'boolean') {
-        setTranslateEnabled(refreshed.liveTranslateEnabled);
+      if (!userToggledTranslateRef.current) {
+        if (isForeignComic) {
+          setTranslateEnabled(true);
+        } else if (typeof refreshed.liveTranslateEnabled === 'boolean') {
+          setTranslateEnabled(refreshed.liveTranslateEnabled);
+        }
       }
     }, [getEffectiveSettings, isForeignComic]),
   );
 
   useEffect(() => {
+    if (userToggledTranslateRef.current) return;
     if (isForeignComic) {
       setTranslateEnabled(true);
     } else if (typeof settings.liveTranslateEnabled === 'boolean' && settings.liveTranslateEnabled !== translateEnabled) {
@@ -895,6 +899,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
 
   // Toggle Live Translate
   const handleToggleTranslate = useCallback(() => {
+    userToggledTranslateRef.current = true;
     setTranslateEnabled(prev => {
       const next = !prev;
       setSettings(s => {
