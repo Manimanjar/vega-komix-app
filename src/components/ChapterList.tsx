@@ -305,8 +305,8 @@ const ChapterList: React.FC<ChapterListProps> = ({
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'space-between',
-            paddingVertical: 12,
-            paddingHorizontal: 16,
+            paddingVertical: 9,
+            paddingHorizontal: 14,
             borderBottomWidth: 1,
             borderBottomColor: '#1E293B',
             borderLeftWidth: isChapterNew ? 3 : 0,
@@ -482,13 +482,16 @@ const ChapterList: React.FC<ChapterListProps> = ({
             </View>
           </View>
 
-          {/* Right side: Circular Download icon button */}
+          {/* Right side: Compact Download icon button parallel to chapter name */}
           <View
             style={{
-              marginLeft: 12,
+              marginLeft: 8,
+              width: 34,
+              height: 34,
               flexShrink: 0,
               alignItems: 'center',
               justifyContent: 'center',
+              transform: [{scale: 0.78}],
             }}>
             <Downloader
               downloadId={downloadId}

@@ -532,63 +532,160 @@ const ScrollList = ({ route }: Props): React.ReactElement => {
           }}
         />
       </View>
-      {/* Sort chips (user, 2026-11-18): Rating and Views, each in both
-          orders. Tapping the active chip again returns to the site's
-          own order. Only shown when the loaded posts have rating or
-          views data to sort by. */}
+      {/* Sort Toggle Switches: ON (right) = High -> Low, OFF (left) = Low -> High */}
       {hasSortableData ? (
         <View
           style={{
             flexDirection: 'row',
+            alignItems: 'center',
             flexWrap: 'wrap',
-            gap: 8,
+            gap: 10,
             paddingHorizontal: 4,
             paddingBottom: 12,
           }}>
           {(
             [
-              { mode: 'rating-desc', label: 'Rating: High to Low' },
-              { mode: 'rating-asc', label: 'Rating: Low to High' },
-              { mode: 'views-desc', label: 'Views: High to Low' },
-              { mode: 'views-asc', label: 'Views: Low to High' },
+              {
+                key: 'rating',
+                label: 'Rating',
+                icon: 'star',
+                descMode: 'rating-desc' as SortMode,
+                ascMode: 'rating-asc' as SortMode,
+                accentColor: '#FFB300',
+              },
+              {
+                key: 'views',
+                label: 'Views',
+                icon: 'eye',
+                descMode: 'views-desc' as SortMode,
+                ascMode: 'views-asc' as SortMode,
+                accentColor: '#38BDF8',
+              },
             ] as const
-          ).map(chip => {
-            const active = sort === chip.mode;
+          ).map(item => {
+            const isDesc = sort === item.descMode;
+            const isAsc = sort === item.ascMode;
+            const isActive = isDesc || isAsc;
+            const switchOn = isDesc; // ON (right) = High to Low
+
             return (
               <Pressable
-                key={chip.mode}
-                onPress={() =>
-                  setSort(active ? 'default' : (chip.mode as SortMode))
-                }
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={`Sort by ${chip.label}`}
+                key={item.key}
+                onPress={() => {
+                  if (!isActive) {
+                    setSort(item.descMode);
+                  } else {
+                    setSort(isDesc ? item.ascMode : item.descMode);
+                  }
+                }}
+                accessibilityRole="switch"
+                accessibilityState={{checked: switchOn}}
+                accessibilityLabel={`${item.label} sort ${switchOn ? 'High to Low' : 'Low to High'}`}
                 style={{
-                  backgroundColor: active
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 8,
+                  backgroundColor: isActive
                     ? colors.primaryContainer
                     : colors.surfaceContainerHigh,
-                  borderColor: active
-                    ? colors.primary
-                    : colors.outlineVariant,
+                  borderColor: isActive ? colors.primary : colors.outlineVariant,
                   borderWidth: 1,
-                  borderRadius: 16,
-                  paddingHorizontal: 12,
-                  paddingVertical: 6,
+                  borderRadius: 20,
+                  paddingLeft: 10,
+                  paddingRight: 8,
+                  paddingVertical: 5,
                 }}>
+                <MaterialCommunityIcons
+                  name={item.icon as any}
+                  size={14}
+                  color={isActive ? item.accentColor : colors.onSurfaceVariant}
+                />
                 <AppText
                   role="labelSmallEmphasized"
                   style={{
-                    color: active
-                      ? colors.onPrimaryContainer
-                      : colors.onSurface,
-                    fontWeight: active ? '800' : '600',
+                    color: isActive ? colors.onPrimaryContainer : colors.onSurface,
+                    fontWeight: '700',
                     fontSize: 12,
                   }}>
-                  {chip.label}
+                  {item.label}
                 </AppText>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 2,
+                    backgroundColor: 'rgba(0,0,0,0.22)',
+                    borderRadius: 8,
+                    paddingHorizontal: 5,
+                    paddingVertical: 1,
+                  }}>
+                  <MaterialCommunityIcons
+                    name={isAsc ? 'arrow-up' : 'arrow-down'}
+                    size={11}
+                    color={isActive ? item.accentColor : colors.onSurfaceVariant}
+                  />
+                  <AppText
+                    role="labelSmall"
+                    style={{
+                      color: isActive ? '#FFFFFF' : colors.onSurfaceVariant,
+                      fontSize: 10,
+                      fontWeight: '700',
+                    }}>
+                    {isAsc ? 'Low' : 'High'}
+                  </AppText>
+                </View>
+                {/* Toggle Switch Track + Thumb (Right = ON / High->Low, Left = OFF / Low->High) */}
+                <View
+                  style={{
+                    width: 34,
+                    height: 19,
+                    borderRadius: 10,
+                    backgroundColor: switchOn
+                      ? colors.primary
+                      : 'rgba(255, 255, 255, 0.18)',
+                    padding: 2,
+                    justifyContent: 'center',
+                    alignItems: switchOn ? 'flex-end' : 'flex-start',
+                  }}>
+                  <View
+                    style={{
+                      width: 15,
+                      height: 15,
+                      borderRadius: 7.5,
+                      backgroundColor: '#FFFFFF',
+                    }}
+                  />
+                </View>
               </Pressable>
             );
           })}
+
+          {sort !== 'default' ? (
+            <Pressable
+              onPress={() => setSort('default')}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 4,
+                backgroundColor: colors.surfaceContainerHigh,
+                borderColor: colors.outlineVariant,
+                borderWidth: 1,
+                borderRadius: 16,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+              }}>
+              <MaterialCommunityIcons
+                name="close"
+                size={13}
+                color={colors.onSurfaceVariant}
+              />
+              <AppText
+                role="labelSmall"
+                style={{color: colors.onSurfaceVariant, fontSize: 11.5}}>
+                Reset
+              </AppText>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
       <View className="flex-1 w-full">

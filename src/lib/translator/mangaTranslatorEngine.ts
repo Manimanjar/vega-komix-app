@@ -204,8 +204,10 @@ class MangaTranslatorEngine {
   /**
    * Detect predominant language from comic metadata or text hints
    */
-  public detectLanguageHint(titleOrTags?: string): 'jpn' | 'kor' | 'chs' | 'eng' {
-    if (!titleOrTags) return 'jpn';
+  public detectLanguageHint(
+    titleOrTags?: string,
+  ): 'auto' | 'jpn' | 'kor' | 'chs' | 'eng' | 'spa' | 'fre' | 'ger' | 'rus' | 'por' | 'ita' {
+    if (!titleOrTags) return 'auto';
     const lower = titleOrTags.toLowerCase();
     if (lower.includes('manhwa') || lower.includes('korean') || /[\uac00-\ud7af]/.test(titleOrTags)) {
       return 'kor';
@@ -213,10 +215,31 @@ class MangaTranslatorEngine {
     if (lower.includes('manhua') || lower.includes('chinese') || /[\u4e00-\u9fa5]/.test(titleOrTags)) {
       return 'chs';
     }
-    if (lower.includes('comic') || lower.includes('western') || lower.includes('english')) {
-      return 'eng';
+    if (/[\u3040-\u30ff]/.test(titleOrTags) || lower.includes('japanese') || lower.includes('raw')) {
+      return 'jpn';
     }
-    return 'jpn';
+    if (lower.includes('spanish') || lower.includes('espanol') || lower.includes('español')) {
+      return 'spa';
+    }
+    if (lower.includes('french') || lower.includes('français') || lower.includes('francais')) {
+      return 'fre';
+    }
+    if (lower.includes('german') || lower.includes('deutsch')) {
+      return 'ger';
+    }
+    if (lower.includes('russian') || /[\u0400-\u04ff]/.test(titleOrTags)) {
+      return 'rus';
+    }
+    if (lower.includes('portuguese') || lower.includes('português')) {
+      return 'por';
+    }
+    if (lower.includes('italian') || lower.includes('italiano')) {
+      return 'ita';
+    }
+    if (lower.includes('english') || lower.includes('translated')) {
+      return 'auto';
+    }
+    return 'auto';
   }
 
   /**
@@ -365,7 +388,7 @@ class MangaTranslatorEngine {
     imageUrl: string,
     naturalWidth?: number,
     naturalHeight?: number,
-    languageHint: 'jpn' | 'kor' | 'chs' | 'eng' = 'jpn',
+    languageHint: 'auto' | 'jpn' | 'kor' | 'chs' | 'eng' | 'spa' | 'fre' | 'ger' | 'rus' | 'por' | 'ita' = 'auto',
     signal?: AbortSignal,
     headers?: Record<string, string>,
   ): Promise<RawLineBlock[]> {
@@ -417,14 +440,15 @@ class MangaTranslatorEngine {
     for (let attempt = 0; attempt < 3; attempt++) {
       if (signal?.aborted) return [];
       const apiKey = this.getNextOcrKey();
+      const attemptLang = attempt === 2 && languageHint !== 'auto' ? 'auto' : languageHint;
 
       try {
         const formData = new URLSearchParams();
         formData.append('apikey', apiKey);
         formData.append('base64Image', `data:image/jpeg;base64,${base64Payload}`);
-        formData.append('language', languageHint);
+        formData.append('language', attemptLang);
         formData.append('isOverlayRequired', 'true');
-        formData.append('OCREngine', languageHint === 'eng' ? '1' : '2');
+        formData.append('OCREngine', '2');
         formData.append('scale', 'true');
         formData.append('detectOrientation', 'true');
 
@@ -820,7 +844,7 @@ class MangaTranslatorEngine {
     imageUrl: string,
     naturalWidth?: number,
     naturalHeight?: number,
-    languageHint: 'jpn' | 'kor' | 'chs' | 'eng' = 'jpn',
+    languageHint: 'auto' | 'jpn' | 'kor' | 'chs' | 'eng' | 'spa' | 'fre' | 'ger' | 'rus' | 'por' | 'ita' = 'auto',
     headers?: Record<string, string>,
   ): Promise<PageTranslationResult> {
     // 1. Instant MMKV cache check (0ms)

@@ -32,21 +32,22 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
   renderedHeight,
   onPress,
 }) => {
-  const left = bubble.box.xRatio * renderedWidth;
-  const top = bubble.box.yRatio * renderedHeight;
-  const width = Math.max(bubble.box.wRatio * renderedWidth, 38);
-  const height = Math.max(bubble.box.hRatio * renderedHeight, 22);
+  const padX = 4;
+  const padY = 3;
+  const left = Math.max(0, bubble.box.xRatio * renderedWidth - padX);
+  const top = Math.max(0, bubble.box.yRatio * renderedHeight - padY);
+  const width = Math.min(renderedWidth - left, Math.max(bubble.box.wRatio * renderedWidth + padX * 2, 44));
+  const height = Math.min(renderedHeight - top, Math.max(bubble.box.hRatio * renderedHeight + padY * 2, 26));
 
   // Dynamic font sizing based on speech bubble area vs character count
   const fontSize = useMemo(() => {
     const area = width * height;
     const charCount = Math.max(bubble.translatedText.length, 1);
-    // Approximate ideal font size to prevent overflow
-    const estimated = Math.floor(Math.sqrt((area * 0.65) / (charCount * 0.75)));
-    return Math.min(Math.max(estimated, 8), 15);
+    const estimated = Math.floor(Math.sqrt((area * 0.62) / (charCount * 0.78)));
+    return Math.min(Math.max(estimated, 8), 14);
   }, [width, height, bubble.translatedText]);
 
-  const lineHeight = Math.round(fontSize * 1.25);
+  const lineHeight = Math.round(fontSize * 1.2);
 
   return (
     <TouchableOpacity
@@ -63,6 +64,8 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
       ]}>
       <AppText
         role="labelSmall"
+        adjustsFontSizeToFit
+        minimumFontScale={0.55}
         style={[
           styles.bubbleText,
           {

@@ -608,24 +608,39 @@ const Hero = memo(
                 flex: 1,
                 alignItems: 'center',
                 justifyContent: 'center',
-                paddingHorizontal: 10,
+                paddingHorizontal: 8,
               }}>
-              <AppText
-                role="titleMediumEmphasized"
-                numberOfLines={1}
+              <View
                 style={{
-                  color: 'rgba(255, 255, 255, 0.78)',
-                  fontSize: isTV ? 20 : 16,
-                  fontWeight: '900',
-                  letterSpacing: 1.8,
-                  textTransform: 'uppercase',
-                  textAlign: 'center',
-                  textShadowColor: 'rgba(0, 0, 0, 0.8)',
-                  textShadowOffset: {width: 0, height: 2},
-                  textShadowRadius: 8,
+                  backgroundColor: 'rgba(10, 10, 14, 0.42)',
+                  borderWidth: 1,
+                  borderColor: 'rgba(255, 255, 255, 0.22)',
+                  borderRadius: 20,
+                  paddingHorizontal: 14,
+                  paddingVertical: 5,
+                  shadowColor: '#000000',
+                  shadowOffset: {width: 0, height: 2},
+                  shadowOpacity: 0.45,
+                  shadowRadius: 6,
+                  elevation: 4,
                 }}>
-                {provider.display_name}
-              </AppText>
+                <AppText
+                  role="titleMediumEmphasized"
+                  numberOfLines={1}
+                  style={{
+                    color: 'rgba(255, 255, 255, 0.94)',
+                    fontSize: isTV ? 17 : 13.5,
+                    fontWeight: '900',
+                    letterSpacing: 1.6,
+                    textTransform: 'uppercase',
+                    textAlign: 'center',
+                    textShadowColor: 'rgba(0, 0, 0, 0.7)',
+                    textShadowOffset: {width: 0, height: 1},
+                    textShadowRadius: 4,
+                  }}>
+                  {provider.display_name}
+                </AppText>
+              </View>
             </View>
             <HeroTopButton
               ref={searchRef}

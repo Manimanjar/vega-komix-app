@@ -173,11 +173,11 @@ if (!fs.existsSync(contentOverviewPath)) {
 } else {
   const content = fs.readFileSync(contentOverviewPath, 'utf-8');
   const hasStartReading = content.includes('Start Reading') || content.includes('Resume');
-  const hasLibrary = content.includes('Library') || content.includes('Add to Library');
-  const hasWebView = content.includes('WebView');
+  const hasStartOver = content.includes('Start Over');
+  const hasBookmarkToggle = content.includes('bookmark-outline') && content.includes('onToggleLibrary');
 
-  if (!hasStartReading || !hasLibrary || !hasWebView) {
-    reportFail('Check 4 (Info Action Buttons)', 'ContentOverview missing explicit visible Text labels (Start Reading/Resume, Library, WebView).');
+  if (!hasStartReading || !hasStartOver || !hasBookmarkToggle) {
+    reportFail('Check 4 (Info Action Buttons)', 'ContentOverview missing Start Reading/Resume, Start Over, or Save bookmark toggle.');
     check4Errors++;
   }
 }
@@ -196,7 +196,7 @@ if (!fs.existsSync(chapterListPath)) {
 }
 
 if (check4Errors === 0) {
-  reportPass('Check 4 (Info Action Buttons & Chapter Alignment)', 'Info.tsx renders high-contrast visible Action Buttons (Start Reading/Resume, Library, WebView) and ChapterList aligns download buttons with space-between.');
+  reportPass('Check 4 (Info Action Buttons & Chapter Alignment)', 'ContentOverview renders Start Reading/Resume, Start Over, and Save bookmark toggle, and ChapterList aligns compact download buttons with space-between.');
 }
 
 // --------------------------------------------------------------------------

@@ -61,6 +61,7 @@ interface ContentOverviewProps {
   language?: string;
   onTapTag?: (tag: string) => void;
   onStartReading?: () => void;
+  onStartOver?: () => void;
   resumeChapter?: string | number;
   resumeText?: string;
 }
@@ -188,6 +189,7 @@ const ContentOverview: React.FC<ContentOverviewProps> = ({
   language,
   onTapTag,
   onStartReading,
+  onStartOver,
   resumeChapter,
   resumeText,
 }) => {
@@ -478,53 +480,82 @@ const ContentOverview: React.FC<ContentOverviewProps> = ({
             </View>
           ) : null}
 
-          {/* Provider (left) & Total Chapters (right) directly above Start Reading */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-              marginTop: 10,
-            }}>
-            {providerName ? (
-              <View
-                style={{
-                  backgroundColor: 'rgba(255, 255, 255, 0.08)',
-                  borderRadius: 6,
-                  paddingHorizontal: 8,
-                  paddingVertical: 3,
-                }}>
-                <AppText
-                  role="labelSmall"
-                  style={{color: colors.onSurfaceVariant, fontSize: 11}}>
-                  {providerName}
-                </AppText>
-              </View>
-            ) : (
-              <View />
-            )}
-
-            <AppText
-              role="labelSmallEmphasized"
+          {/* Instagram-style Save/Bookmark Icon Toggle + Provider & Total Chapters */}
+          <View>
+            <View
               style={{
-                color: '#E2E8F0',
-                fontSize: 11.5,
-                fontWeight: '600',
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'flex-end',
+                marginTop: 4,
+                marginBottom: 4,
               }}>
-              Total Chapters: {typeof totalChapters === 'number' ? totalChapters : 0}
-            </AppText>
+              <TouchableOpacity
+                activeOpacity={0.75}
+                onPress={onToggleLibrary}
+                accessibilityLabel={inLibrary ? 'Remove from saved' : 'Save to library'}
+                hitSlop={{top: 8, bottom: 8, left: 8, right: 8}}
+                style={{
+                  padding: 4,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}>
+                <MaterialCommunityIcons
+                  name={inLibrary ? 'bookmark' : 'bookmark-outline'}
+                  size={24}
+                  color={inLibrary ? '#FFFFFF' : 'rgba(255, 255, 255, 0.72)'}
+                />
+              </TouchableOpacity>
+            </View>
+
+            {/* Provider (left) & Total Chapters (right) directly above Start Reading */}
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}>
+              {providerName ? (
+                <View
+                  style={{
+                    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+                    borderRadius: 6,
+                    paddingHorizontal: 8,
+                    paddingVertical: 3,
+                  }}>
+                  <AppText
+                    role="labelSmall"
+                    style={{color: colors.onSurfaceVariant, fontSize: 11}}>
+                    {providerName}
+                  </AppText>
+                </View>
+              ) : (
+                <View />
+              )}
+
+              <AppText
+                role="labelSmallEmphasized"
+                style={{
+                  color: '#E2E8F0',
+                  fontSize: 11.5,
+                  fontWeight: '600',
+                }}>
+                Total Chapters: {typeof totalChapters === 'number' ? totalChapters : 0}
+              </AppText>
+            </View>
           </View>
         </View>
       </View>
 
-      {/* Action Bar */}
+      {/* Action Bar: Start Reading (new) OR Resume + Start Over (previously opened) */}
       <View
         style={{
           paddingHorizontal: 20,
           width: '100%',
+          marginTop: 8,
+          marginBottom: 8,
         }}>
-        {/* Primary Action Button: "Start Reading" or "Resume Ch. X" */}
         <TouchableOpacity
           activeOpacity={0.8}
           onPress={onStartReading}
@@ -536,11 +567,11 @@ const ContentOverview: React.FC<ContentOverviewProps> = ({
             flexDirection: 'row',
             alignItems: 'center',
             justifyContent: 'center',
-            marginVertical: 12,
+            marginVertical: 6,
             width: '100%',
           }}>
           <MaterialCommunityIcons
-            name="book-open-page-variant"
+            name={resumeChapter || resumeText ? 'play-circle-outline' : 'book-open-page-variant'}
             size={22}
             color="#0F172A"
           />
@@ -557,79 +588,40 @@ const ContentOverview: React.FC<ContentOverviewProps> = ({
           </Text>
         </TouchableOpacity>
 
-        {/* Two Secondary Buttons Row */}
-        <View
-          style={{
-            flexDirection: 'row',
-            gap: 12,
-            width: '100%',
-            marginBottom: 16,
-          }}>
-          {/* Button 1 (Library) */}
+        {(resumeChapter || resumeText) && onStartOver ? (
           <TouchableOpacity
             activeOpacity={0.8}
-            onPress={onToggleLibrary}
+            onPress={onStartOver}
             style={{
-              flex: 1,
-              minHeight: 44,
-              borderRadius: 22,
-              borderWidth: 1.5,
-              borderColor: inLibrary ? '#38BDF8' : '#475569',
-              backgroundColor: '#1E293B',
+              backgroundColor: 'rgba(255, 255, 255, 0.08)',
+              borderWidth: 1,
+              borderColor: 'rgba(255, 255, 255, 0.16)',
+              minHeight: 42,
+              borderRadius: 21,
+              paddingHorizontal: 20,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
-              paddingHorizontal: 12,
+              marginTop: 6,
+              marginBottom: 4,
+              width: '100%',
             }}>
             <MaterialCommunityIcons
-              name={inLibrary ? 'bookmark-check' : 'bookmark-plus-outline'}
+              name="restart"
               size={18}
-              color="#F8FAFC"
+              color="#E2E8F0"
             />
             <Text
               style={{
-                color: '#F8FAFC',
+                color: '#E2E8F0',
                 fontSize: 14,
                 fontWeight: '600',
                 marginLeft: 6,
               }}>
-              {inLibrary ? 'In Library' : 'Add to Library'}
+              Start Over
             </Text>
           </TouchableOpacity>
-
-          {/* Button 2 (WebView / Bypass) */}
-          <TouchableOpacity
-            activeOpacity={0.8}
-            onPress={onOpenWeb}
-            style={{
-              flex: 1,
-              minHeight: 44,
-              borderRadius: 22,
-              borderWidth: 1.5,
-              borderColor: '#475569',
-              backgroundColor: '#1E293B',
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              paddingHorizontal: 12,
-              opacity: onOpenWeb ? 1 : 0.6,
-            }}>
-            <MaterialCommunityIcons
-              name="earth"
-              size={18}
-              color="#F8FAFC"
-            />
-            <Text
-              style={{
-                color: '#F8FAFC',
-                fontSize: 14,
-                fontWeight: '600',
-                marginLeft: 6,
-              }}>
-              WebView
-            </Text>
-          </TouchableOpacity>
-        </View>
+        ) : null}
       </View>
 
       {/* Metadata Tags: Author (first), Language, Genres, Tags, Parody, Characters */}

@@ -75,6 +75,7 @@ import {
   type PageTranslationResult,
   type TranslationStatus,
 } from '../../lib/translator/mangaTranslatorEngine';
+import {needsTitleTranslation} from '../../lib/translator/titleTranslator';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Player'>;
 
@@ -188,7 +189,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     [nextChapter, hasChronologicalNext, chronologicalNextIndex],
   );
 
-  // Helper to load effective settings (per-comic preferences if present, falling back to global defaults)
+  // Helper to load effective settings (always resumes in portrait; user rotates manually)
   const getEffectiveSettings = useCallback((): ReaderSettings => {
     const globalDefaults = getStoredReaderSettings();
     const targetLink =
@@ -200,23 +201,19 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       const perComic = comicPreferencesStorage.getPreferences(targetLink);
       if (perComic) {
         const mappedMode = toInternalReadingMode(perComic.readingMode);
-        const mappedOri = toInternalOrientation(perComic.orientation);
         const mappedFit = toInternalPageFit(perComic.pageFit);
-        // No zoomScale here on purpose: the Live Zoom buttons are gone, so
-        // a stored per-comic zoom would stick forever with no way to reset
-        // it. Zooming is double-tap / pinch now; the setting stays at 1.0.
         return {
           ...globalDefaults,
           ...(mappedMode ? {readingMode: mappedMode} : {}),
-          ...(mappedOri ? {orientationMode: mappedOri} : {}),
           ...(mappedFit ? {imageScale: mappedFit} : {}),
+          orientationMode: 'portrait',
         };
       }
     }
-    return globalDefaults;
+    return {...globalDefaults, orientationMode: 'portrait'};
   }, [infoUrl, episodeList, currentChapterIndex, linkIndex]);
 
-  // Load persistent settings with per-comic override
+  // Load persistent settings with per-comic override (always starts in portrait)
   const [settings, setSettings] = useState<ReaderSettings>(() => {
     const globalDefaults = getStoredReaderSettings();
     const targetLink = infoUrl || episodeList[linkIndex]?.link || '';
@@ -224,17 +221,16 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       const perComic = comicPreferencesStorage.getPreferences(targetLink);
       if (perComic) {
         const mappedMode = toInternalReadingMode(perComic.readingMode);
-        const mappedOri = toInternalOrientation(perComic.orientation);
         const mappedFit = toInternalPageFit(perComic.pageFit);
         return {
           ...globalDefaults,
           ...(mappedMode ? {readingMode: mappedMode} : {}),
-          ...(mappedOri ? {orientationMode: mappedOri} : {}),
           ...(mappedFit ? {imageScale: mappedFit} : {}),
+          orientationMode: 'portrait',
         };
       }
     }
-    return globalDefaults;
+    return {...globalDefaults, orientationMode: 'portrait'};
   });
 
   // Interaction Mode: Continuous default 'scroll', Paged default 'swipe'
@@ -246,8 +242,15 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     }
   });
 
+  const isForeignComic = useMemo(
+    () =>
+      needsTitleTranslation(primaryTitle) ||
+      needsTitleTranslation(secondaryTitle || ''),
+    [primaryTitle, secondaryTitle],
+  );
+
   const [translateEnabled, setTranslateEnabled] = useState<boolean>(
-    () => settings.liveTranslateEnabled ?? false,
+    () => (settings.liveTranslateEnabled ?? false) || isForeignComic,
   );
   const [translationStatus, setTranslationStatus] = useState<TranslationStatus>('idle');
   const [pageTranslations, setPageTranslations] = useState<Record<number, PageTranslationResult>>({});
@@ -260,22 +263,29 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     });
   }, []);
 
-  // Reload persistent settings on focus (respecting per-comic preferences)
+  // Reload persistent settings on focus (preserving portrait start & auto-translate for foreign comics)
   useFocusEffect(
     useCallback(() => {
       const refreshed = getEffectiveSettings();
-      setSettings(refreshed);
-      if (typeof refreshed.liveTranslateEnabled === 'boolean') {
+      setSettings(prev => ({
+        ...refreshed,
+        orientationMode: prev.orientationMode || 'portrait',
+      }));
+      if (isForeignComic) {
+        setTranslateEnabled(true);
+      } else if (typeof refreshed.liveTranslateEnabled === 'boolean') {
         setTranslateEnabled(refreshed.liveTranslateEnabled);
       }
-    }, [getEffectiveSettings]),
+    }, [getEffectiveSettings, isForeignComic]),
   );
 
   useEffect(() => {
-    if (typeof settings.liveTranslateEnabled === 'boolean' && settings.liveTranslateEnabled !== translateEnabled) {
+    if (isForeignComic) {
+      setTranslateEnabled(true);
+    } else if (typeof settings.liveTranslateEnabled === 'boolean' && settings.liveTranslateEnabled !== translateEnabled) {
       setTranslateEnabled(settings.liveTranslateEnabled);
     }
-  }, [settings.liveTranslateEnabled]);
+  }, [settings.liveTranslateEnabled, isForeignComic]);
 
   const currentChapter: EpisodeLink | undefined = episodeList[currentChapterIndex];
   const chapterLink = currentChapter?.link || '';
@@ -287,20 +297,18 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     setLoadedPageCount(0);
   }, [chapterLink, reloadKey]);
 
-  // Apply per-comic preferences once chapterLink is resolved if infoUrl was absent
+  // Apply per-comic preferences once chapterLink is resolved if infoUrl was absent (never auto-rotate to landscape)
   useEffect(() => {
     const targetLink = infoUrl || chapterLink;
     if (targetLink) {
       const perComic = comicPreferencesStorage.getPreferences(targetLink);
       if (perComic) {
         const mappedMode = toInternalReadingMode(perComic.readingMode);
-        const mappedOri = toInternalOrientation(perComic.orientation);
         const mappedFit = toInternalPageFit(perComic.pageFit);
-        if (mappedMode || mappedOri || mappedFit) {
+        if (mappedMode || mappedFit) {
           setSettings(prev => ({
             ...prev,
             ...(mappedMode ? {readingMode: mappedMode} : {}),
-            ...(mappedOri ? {orientationMode: mappedOri} : {}),
             ...(mappedFit ? {imageScale: mappedFit} : {}),
           }));
         }

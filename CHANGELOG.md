@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [6.2.6] - 2026-12-06
+
+### ✨ Synopsis Overhaul, Universal Auto-Translator, Portrait Resume & Category Sort Toggles
+- **Version:** `6.2.6`
+- **Version Code:** `326`
+- **Release Date:** December 06, 2026
+- **Target OS:** Android 6.0+ (ARM64 / ARMv8.0-A+ & Universal)
+- **Application ID:** `com.vegakomix.app`
+
+### Fixed & Enhanced
+
+#### 📖 Synopsis Action Bar, Save Bookmark & Compact Chapters
+- **Instagram-Style Save Toggle:** Replaced the WebView & Add to Library bottom buttons with a sleek bookmark icon toggle (`bookmark` / `bookmark-outline`) inside the right-of-thumbnail metadata area just above Total Chapters.
+- **Resume + Start Over:** New comics show only **Start Reading**; previously opened comics show **Resume** (opening at the exact saved chapter and page) with **Start Over** directly beneath (restarting at Chapter 1, Page 1).
+- **Compact Parallel Download Button:** Scaled down and aligned the chapter download button inline with each chapter row without adding extra vertical gaps.
+
+#### 🌐 Universal Multi-Language Auto-Translator & Clean Bubble Lettering
+- **All-Language OCR & Translation:** Upgraded `mangaTranslatorEngine` to support universal `auto` detection (Japanese, Korean, Chinese, Spanish, French, German, Russian, Portuguese, Italian, etc.) via OCR Engine 2, automatically enabling Live Translation when opening non-English comics.
+- **Clean Bubble Masking:** Improved `TranslatedBubbleOverlay` padding and `adjustsFontSizeToFit` scaling so translated text cleanly covers original bubble text without overlap.
+
+#### 📱 Portrait Resume, Stylish Hero Header & Category Sort Switches
+- **Portrait Resume:** Comics always open/resume in **Portrait** mode at the exact saved page (manual landscape rotation remains available via the HUD).
+- **Hero Provider Pill:** Styled the top-center Provider Name in `Hero` with a translucent dark frosted pill and crisp white tracked typography.
+- **Rating & Views Toggle Switches:** Converted category sort controls in `ScrollList` into interactive **Rating** and **Views** toggle switches (`ON` / right = High→Low `↓`, `OFF` / left = Low→High `↑`).
+
+---
+
 ## [6.2.5] - 2026-11-27
 
 ### ✨ Smart Title Translation, Global +N Update Indicators & Synopsis Header Overhaul

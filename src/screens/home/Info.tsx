@@ -34,6 +34,11 @@ import {
   settingsStorage,
   watchListStorage,
 } from '../../lib/storage';
+import {
+  getStoredReaderProgress,
+  saveStoredReaderProgress,
+} from '../../components/reader/readerStorage';
+import {isChapterListDescending} from '../../lib/reader/chapterChronology';
 import useContentStore from '../../lib/zustand/contentStore';
 import useWatchListStore from '../../lib/zustand/watchListStore';
 import useContinueWatchingStore from '../../lib/zustand/continueWatchingStore';
@@ -399,10 +404,27 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
     }
   }, [route.params.link, derivedChapters]);
 
+  const savedReaderProgress = useMemo(
+    () => (route.params.link ? getStoredReaderProgress(route.params.link) : null),
+    [route.params.link, refreshVersion],
+  );
+
   const handleStartReading = useCallback(() => {
     const chapters = derivedChapters;
-    let targetIndex = 0;
-    if (resumeItem && chapters.length > 0) {
+    const isDesc = isChapterListDescending(chapters);
+    let targetIndex = isDesc && chapters.length > 0 ? chapters.length - 1 : 0;
+
+    if (savedReaderProgress && chapters.length > 0) {
+      if (
+        savedReaderProgress.chapterIndex >= 0 &&
+        savedReaderProgress.chapterIndex < chapters.length
+      ) {
+        targetIndex = savedReaderProgress.chapterIndex;
+      } else if (savedReaderProgress.chapterId) {
+        const idx = chapters.findIndex(ch => ch.link === savedReaderProgress.chapterId);
+        if (idx !== -1) targetIndex = idx;
+      }
+    } else if (resumeItem && chapters.length > 0) {
       const targetLink = resumeItem.episode?.link;
       const idx = chapters.findIndex(
         ch => ch.link === targetLink || ch.title === resumeItem.episodeTitle,
@@ -411,6 +433,7 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
         targetIndex = idx;
       }
     }
+
     const targetChapter = chapters[targetIndex] || resumeItem?.episode || {
       id: 'single-1',
       title: displayTitle || 'Read Full Comic',
@@ -433,6 +456,7 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
     });
   }, [
     derivedChapters,
+    savedReaderProgress,
     resumeItem,
     displayTitle,
     route.params.link,
@@ -442,6 +466,56 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
     posterImage,
     backgroundImage,
     providerValue,
+  ]);
+
+  const handleStartOver = useCallback(() => {
+    const chapters = derivedChapters;
+    const isDesc = isChapterListDescending(chapters);
+    const firstIndex = isDesc && chapters.length > 0 ? chapters.length - 1 : 0;
+    const firstChapter = chapters[firstIndex] || {
+      id: 'single-1',
+      title: displayTitle || 'Read Full Comic',
+      chapterNumber: 1,
+      link: route.params.link,
+    };
+    if (route.params.link) {
+      saveStoredReaderProgress({
+        comicLink: route.params.link,
+        chapterId: firstChapter.link || route.params.link,
+        chapterTitle: firstChapter.title || 'Chapter 1',
+        chapterIndex: firstIndex,
+        currentPageIndex: 0,
+        totalPages: 0,
+        readingMode: 'webtoon',
+        comicTitle: displayTitle,
+        poster: posterImage,
+        providerValue,
+      });
+    }
+    rootNavigation.navigate('Player', {
+      linkIndex: firstIndex,
+      episodeList: (chapters.length > 0 ? chapters : [firstChapter]) as EpisodeLink[],
+      type: info?.type || 'comic',
+      primaryTitle: displayTitle,
+      secondaryTitle: firstChapter.title,
+      poster: {
+        logo: displayLogo,
+        poster: posterImage,
+        background: backgroundImage,
+      },
+      providerValue: providerValue,
+      infoUrl: route.params.link,
+    });
+  }, [
+    derivedChapters,
+    displayTitle,
+    route.params.link,
+    posterImage,
+    providerValue,
+    rootNavigation,
+    info?.type,
+    displayLogo,
+    backgroundImage,
   ]);
 
   React.useEffect(() => {
@@ -577,8 +651,14 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
                   language={info?.language}
                   onTapTag={handleTapTag}
                   onStartReading={handleStartReading}
+                  onStartOver={handleStartOver}
                   resumeChapter={resumeChapter}
-                  resumeText={resumeText}
+                  resumeText={
+                    resumeText ||
+                    (savedReaderProgress
+                      ? `Resume Ch. ${savedReaderProgress.chapterIndex + 1} · P.${savedReaderProgress.currentPageIndex + 1}`
+                      : undefined)
+                  }
                 />
                 <View
                   style={{
