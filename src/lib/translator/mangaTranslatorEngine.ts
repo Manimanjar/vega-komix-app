@@ -1,10 +1,11 @@
-import {InteractionManager} from 'react-native';
+import {InteractionManager, NativeModules} from 'react-native';
 import axios from 'axios';
 import {Buffer} from 'buffer';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import {MMKV} from '../Mmkv';
 import {autoDomainResolver} from '../network/autoDomainResolver';
 import {getCookieHeader} from '../services/cookieManager';
+import {settingsStorage} from '../storage';
 
 export interface BoundingBoxRatio {
   xRatio: number; // 0.0 to 1.0
@@ -18,6 +19,8 @@ export interface RawLineBlock {
   box: BoundingBoxRatio;
   isVertical?: boolean;
   fontRatio?: number;
+  bgColor?: string;
+  textColor?: string;
 }
 
 export interface TranslatedBubble {
@@ -27,6 +30,8 @@ export interface TranslatedBubble {
   box: BoundingBoxRatio;
   isVertical?: boolean;
   fontRatio?: number;
+  bgColor?: string;
+  textColor?: string;
 }
 
 export interface PageTranslationResult {
@@ -54,7 +59,7 @@ const OCR_SPACE_KEYS = [
   'K86375628888957',
   'K82362548888957',
   'K85869389888957',
-  'K89228498888957',
+  'K8922849888957',
 ];
 
 const LINGVA_MIRRORS = [
@@ -64,7 +69,7 @@ const LINGVA_MIRRORS = [
 ];
 
 const TRANSLATOR_CONFIG_KEY = 'vega-komix-custom-translator-config';
-const TRANSLATION_CACHE_PREFIX = 'translation_cache_v2_';
+const TRANSLATION_CACHE_PREFIX = 'translation_cache_v3_';
 const TITLE_CACHE_PREFIX = 'translation_title_';
 const MAX_TITLE_CACHE_ENTRIES = 500;
 const MAX_CONCURRENT_TITLE_TRANSLATIONS = 3;
@@ -384,8 +389,76 @@ class MangaTranslatorEngine {
   }
 
   /**
-   * Stage 1: Fetch and downscale image bytes if needed, then perform multi-provider OCR
+   * Stage 1: On-device ML Kit OCR + color sampling (fast, exact coords),
+   * with automatic fallback to cloud OCR.space when needed.
    */
+  private async tryNativeMlKitOcr(
+    cleanUrl: string,
+    languageHint: string,
+    headers?: Record<string, string>,
+  ): Promise<RawLineBlock[] | null> {
+    const ocrModule = (NativeModules as any)?.VegaMangaOcr;
+    if (!ocrModule || typeof ocrModule.recognizeTextAndColors !== 'function') {
+      return null;
+    }
+
+    try {
+      const reqHeaders: Record<string, string> = {
+        'User-Agent':
+          'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36',
+        ...(headers || {}),
+      };
+      if (!cleanUrl.startsWith('file://') && !cleanUrl.startsWith('/')) {
+        const cookies = await getCookieHeader(cleanUrl);
+        if (cookies) reqHeaders.Cookie = cookies;
+        try {
+          const origin = new URL(cleanUrl).origin;
+          if (!reqHeaders.Referer) reqHeaders.Referer = `${origin}/`;
+        } catch {}
+      }
+
+      const res = await ocrModule.recognizeTextAndColors(cleanUrl, languageHint, reqHeaders);
+      const imgW = Number(res?.width) || 0;
+      const imgH = Number(res?.height) || 0;
+      const lines = Array.isArray(res?.lines) ? res.lines : [];
+      if (imgW <= 0 || imgH <= 0 || lines.length === 0) {
+        return null;
+      }
+
+      const rawLines: RawLineBlock[] = [];
+      for (const l of lines) {
+        const text = String(l?.text || '').trim();
+        const x = Number(l?.x) || 0;
+        const y = Number(l?.y) || 0;
+        const w = Number(l?.w) || 0;
+        const h = Number(l?.h) || 0;
+        if (!text || w <= 0 || h <= 0) continue;
+
+        const isVertical = Boolean(l?.isVertical) || h > w * 1.35;
+        const charDim = isVertical ? w : h;
+        const fontRatio = Math.max(0.008, Math.min(0.08, charDim / imgH));
+
+        rawLines.push({
+          text,
+          isVertical,
+          fontRatio,
+          bgColor: typeof l?.bgColor === 'string' ? l.bgColor : undefined,
+          textColor: typeof l?.textColor === 'string' ? l.textColor : undefined,
+          box: {
+            xRatio: Math.max(0, Math.min(1, x / imgW)),
+            yRatio: Math.max(0, Math.min(1, y / imgH)),
+            wRatio: Math.max(0.008, Math.min(1, w / imgW)),
+            hRatio: Math.max(0.008, Math.min(1, h / imgH)),
+          },
+        });
+      }
+
+      return rawLines.length > 0 ? rawLines : null;
+    } catch {
+      return null;
+    }
+  }
+
   public async extractAndClusterBubbles(
     imageUrl: string,
     naturalWidth?: number,
@@ -396,10 +469,22 @@ class MangaTranslatorEngine {
   ): Promise<RawLineBlock[]> {
     if (!imageUrl) return [];
 
-    let base64Payload = '';
     const cleanUrl = autoDomainResolver.rewriteUrlWithResolvedDomain(imageUrl);
+    const selectedEngine = settingsStorage.getTranslationEngine();
 
-    // 1. Read local file or fetch remote arraybuffer
+    // 1. Primary: On-device ML Kit OCR + color sampling (unless legacy OCR.space is forced)
+    if (selectedEngine !== 'ocrSpaceAuto') {
+      const mlKitLines = await this.tryNativeMlKitOcr(cleanUrl, languageHint, headers);
+      if (signal?.aborted) return [];
+      if (mlKitLines && mlKitLines.length > 0) {
+        return mlKitLines;
+      }
+    }
+
+    // 2. Fallback: Cloud OCR.space (for unsupported scripts like Cyrillic/Arabic/Thai or if ML Kit fails)
+    let base64Payload = '';
+
+    // Read local file or fetch remote arraybuffer
     if (cleanUrl.startsWith('file://')) {
       const filePath = cleanUrl.replace('file://', '');
       const exists = await RNFS.exists(filePath);
@@ -435,7 +520,7 @@ class MangaTranslatorEngine {
       throw new Error('Failed to retrieve image data for OCR');
     }
 
-    // 2. Multi-provider Zero-Key OCR pipeline via OCR.space API
+    // Multi-provider Zero-Key OCR pipeline via OCR.space API
     const rawLines: RawLineBlock[] = [];
     let ocrSuccess = false;
 
@@ -451,7 +536,7 @@ class MangaTranslatorEngine {
         formData.append('language', attemptLang);
         formData.append('isOverlayRequired', 'true');
         formData.append('OCREngine', '2');
-        formData.append('scale', 'true');
+        formData.append('scale', attempt === 0 ? 'false' : 'true');
         if (attempt > 0) {
           formData.append('detectOrientation', 'true');
         }
@@ -582,6 +667,15 @@ class MangaTranslatorEngine {
     const thresholdX = 0.032;
     const thresholdY = 0.038;
 
+    const isDarkHex = (hex?: string): boolean | null => {
+      if (!hex || !hex.startsWith('#') || hex.length < 7) return null;
+      const r = parseInt(hex.slice(1, 3), 16);
+      const g = parseInt(hex.slice(3, 5), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+      if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+      return 0.299 * r + 0.587 * g + 0.114 * b <= 140;
+    };
+
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
         const bA = rawLines[i].box;
@@ -591,6 +685,10 @@ class MangaTranslatorEngine {
         const fB = rawLines[j].fontRatio || 0.02;
         const sizeRatio = Math.max(fA, fB) / Math.max(Math.min(fA, fB), 0.001);
         if (sizeRatio > 1.6) continue;
+
+        const darkA = isDarkHex(rawLines[i].bgColor);
+        const darkB = isDarkHex(rawLines[j].bgColor);
+        if (darkA !== null && darkB !== null && darkA !== darkB) continue;
 
         const gapX = Math.max(0, Math.max(bA.xRatio, bB.xRatio) - Math.min(bA.xRatio + bA.wRatio, bB.xRatio + bB.wRatio));
         const gapY = Math.max(0, Math.max(bA.yRatio, bB.yRatio) - Math.min(bA.yRatio + bA.hRatio, bB.yRatio + bB.hRatio));
@@ -663,11 +761,14 @@ class MangaTranslatorEngine {
         fontRatios.length > 0
           ? fontRatios.reduce((acc, v) => acc + v, 0) / fontRatios.length
           : undefined;
+      const sampleLine = lines.find(l => l.bgColor && l.textColor);
 
       mergedBubbles.push({
         text: joinedText,
         isVertical: isPredominantlyVertical,
         fontRatio: avgFontRatio,
+        bgColor: sampleLine?.bgColor,
+        textColor: sampleLine?.textColor,
         box: {
           xRatio: Math.max(0, minX - padX),
           yRatio: Math.max(0, minY - padY),
@@ -754,11 +855,22 @@ class MangaTranslatorEngine {
     if (bubbles.length === 0) return [];
     const texts = bubbles.map(b => b.text);
 
-    // Check optional custom override in settings
+    // Check optional custom endpoint override in settings (only when customLlm is selected or configured)
+    const selectedEngine = settingsStorage.getTranslationEngine();
     const customConfig = this.getCustomConfig();
-    if (customConfig.customEndpoint) {
+    const effectiveEndpoint =
+      customConfig.customEndpoint ||
+      (selectedEngine === 'customLlm' ? settingsStorage.getCustomLlmUrl().trim() : '');
+    const effectiveApiKey =
+      customConfig.customApiKey || settingsStorage.getCustomLlmApiKey().trim();
+
+    if (effectiveEndpoint && selectedEngine === 'customLlm') {
       try {
-        const customResult = await this.translateViaCustomEndpoint(texts, customConfig, signal);
+        const customResult = await this.translateViaCustomEndpoint(
+          texts,
+          {...customConfig, customEndpoint: effectiveEndpoint, customApiKey: effectiveApiKey},
+          signal,
+        );
         if (customResult && customResult.length === texts.length) {
           return customResult.map(text => ({text}));
         }
@@ -1059,6 +1171,8 @@ class MangaTranslatorEngine {
           box: raw.box,
           isVertical: raw.isVertical,
           fontRatio: raw.fontRatio,
+          bgColor: raw.bgColor,
+          textColor: raw.textColor,
         });
       });
 

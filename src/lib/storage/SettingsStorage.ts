@@ -1122,11 +1122,15 @@ export class SettingsStorage {
     mainStorage.setString(SettingsKeys.TRANSLATION_TARGET_LANG, lang);
   }
 
-  getTranslationEngine(): 'zeroKeyAuto' | 'customLlm' | 'mangaTranslatorServer' {
-    return (mainStorage.getString(SettingsKeys.TRANSLATION_ENGINE) as any) || 'zeroKeyAuto';
+  getTranslationEngine(): 'mlKitAuto' | 'ocrSpaceAuto' | 'customLlm' {
+    const raw = mainStorage.getString(SettingsKeys.TRANSLATION_ENGINE);
+    if (raw === 'customLlm' || raw === 'ocrSpaceAuto' || raw === 'mlKitAuto') {
+      return raw;
+    }
+    return 'mlKitAuto';
   }
 
-  setTranslationEngine(engine: 'zeroKeyAuto' | 'customLlm' | 'mangaTranslatorServer'): void {
+  setTranslationEngine(engine: 'mlKitAuto' | 'ocrSpaceAuto' | 'customLlm'): void {
     mainStorage.setString(SettingsKeys.TRANSLATION_ENGINE, engine);
   }
 
@@ -1146,11 +1150,15 @@ export class SettingsStorage {
     mainStorage.setString(SettingsKeys.CUSTOM_LLM_API_KEY, key);
   }
 
-  getTranslationBubbleStyle(): 'whiteBubble' | 'darkBox' {
-    return (mainStorage.getString(SettingsKeys.TRANSLATION_BUBBLE_STYLE) as any) || 'whiteBubble';
+  getTranslationBubbleStyle(): 'autoMatch' | 'whiteBubble' | 'darkBox' {
+    const raw = mainStorage.getString(SettingsKeys.TRANSLATION_BUBBLE_STYLE);
+    if (raw === 'whiteBubble' || raw === 'darkBox' || raw === 'autoMatch') {
+      return raw;
+    }
+    return 'autoMatch';
   }
 
-  setTranslationBubbleStyle(style: 'whiteBubble' | 'darkBox'): void {
+  setTranslationBubbleStyle(style: 'autoMatch' | 'whiteBubble' | 'darkBox'): void {
     mainStorage.setString(SettingsKeys.TRANSLATION_BUBBLE_STYLE, style);
   }
 
