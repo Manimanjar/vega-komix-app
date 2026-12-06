@@ -292,6 +292,23 @@ export const PagedView: React.FC<PagedViewProps> = ({
     }
   }, [sliderJumpTarget]);
 
+  const didInitialResumeJump = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (spreadGroups.length === 0) {
+      didInitialResumeJump.current = false;
+      return;
+    }
+    if (!didInitialResumeJump.current && currentPageIndex > 0) {
+      didInitialResumeJump.current = true;
+      jumpToPageRef.current(currentPageIndex);
+      const t = setTimeout(() => {
+        if (!isUserScrolling.current) jumpToPageRef.current(currentPageIndex);
+      }, 120);
+      return () => clearTimeout(t);
+    }
+  }, [spreadGroups.length, currentPageIndex]);
+
   // Sync scroll position when activeGroupIndex updates externally
   useEffect(() => {
     if (
