@@ -126,7 +126,7 @@ export const getResolvedVersion = (): string => {
   if (pkgVer && nativeVer) {
     return compareVersions(nativeVer, pkgVer) ? pkgVer : nativeVer;
   }
-  return pkgVer || nativeVer || expoVer || '6.2.11';
+  return pkgVer || nativeVer || expoVer || '6.2.12';
 };
 
 export const CURRENT_VERSION = getResolvedVersion();
@@ -141,14 +141,22 @@ export const getResolvedBuildNumber = (): string => {
     Number(appBuild) || 0,
     Number(nativeBuild) || 0,
     Number(expoBuild) || 0,
-    331,
+    332,
   );
   return String(resolved);
 };
 
 export const BUILD_NUMBER = getResolvedBuildNumber();
 
-export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.11 Release Notes (Dec 06, 2026)
+export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.12 Release Notes (Dec 06, 2026)
+
+**Build:** 332 | **Target:** Android 6.0+ (ARM64 & Universal)
+
+#### ⚡ Instant Chapter Preloading & Faster Content Loading
+- **Info Screen Preload Fix:** Fixed a bug where \`Info.tsx\` only preloaded \`info.chapters\` (leaving \`linkList\` providers like Hentaiser, nHentai, HentaiFox, KingComix, 8Muses, E-Hentai, and Multporn without background preloading). Now \`derivedChapters\` triggers \`instantChapterLauncher\` immediately after metadata loads, so page lists and initial full-resolution images are already cached before tapping Start Reading.
+- **Expanded Full-Res Preload Window:** Increased \`instantChapterLauncher\` initial lookahead from 4 to 6 full-resolution pages in parallel to absorb slow origin server latency without reducing image quality.
+
+### 🌟 Vega Komix v6.2.11 Release Notes (Dec 06, 2026)
 
 **Build:** 331 | **Target:** Android 6.0+ (ARM64 & Universal)
 

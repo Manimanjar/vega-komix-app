@@ -519,12 +519,12 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
   ]);
 
   React.useEffect(() => {
-    const chapters = info?.chapters;
-    if (Array.isArray(chapters) && chapters.length > 0) {
+    if (!info) return;
+    if (Array.isArray(derivedChapters) && derivedChapters.length > 0) {
       let resumeIndex = 0;
       if (resumeItem) {
         const targetLink = resumeItem.episode?.link;
-        const idx = chapters.findIndex(
+        const idx = derivedChapters.findIndex(
           ch => ch.link === targetLink || ch.title === resumeItem.episodeTitle,
         );
         if (idx !== -1) {
@@ -532,12 +532,12 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
         }
       }
       instantChapterLauncher.preloadSerialSequence(
-        chapters,
+        derivedChapters,
         resumeIndex,
         providerValue,
       );
     }
-  }, [info?.chapters, resumeItem, providerValue]);
+  }, [info, derivedChapters, resumeItem, providerValue]);
 
   if (error && !info && !hasOptimisticData) {
     return (
