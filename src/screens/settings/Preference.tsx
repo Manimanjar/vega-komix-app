@@ -35,18 +35,24 @@ import {
 } from '../../lib/utils/firebaseSafe';
 
 const SOURCE_LANG_OPTIONS = [
-  {key: 'auto', label: 'Auto-Detect (Zero-Key AI)'},
+  {key: 'auto', label: 'Auto-Detect (All Languages)'},
   {key: 'ja', label: 'Japanese (日本語)'},
   {key: 'ko', label: 'Korean (한국어)'},
   {key: 'zh', label: 'Chinese (中文)'},
+  {key: 'es', label: 'Spanish (Español)'},
+  {key: 'fr', label: 'French (Français)'},
+  {key: 'de', label: 'German (Deutsch)'},
+  {key: 'ru', label: 'Russian (Русский)'},
 ] as const;
 
 const ENGINE_OPTIONS = [
-  {key: 'zeroKeyAuto', label: 'Zero-Key Auto (Uncensored)'},
-  {key: 'customLlm', label: 'Custom Endpoint'},
+  {key: 'mlKitAuto', label: 'On-Device ML Kit + Neural (Fastest, Auto Fallback)'},
+  {key: 'ocrSpaceAuto', label: 'Cloud OCR.space + Neural (Legacy)'},
+  {key: 'customLlm', label: 'Custom Endpoint (LLM)'},
 ] as const;
 
 const BUBBLE_STYLE_OPTIONS = [
+  {key: 'autoMatch', label: 'Auto Color-Match (Google Translate Style)'},
   {key: 'whiteBubble', label: 'White Bubble Mask'},
   {key: 'darkBox', label: 'Dark Box'},
 ] as const;
@@ -112,17 +118,16 @@ const Preferences = ({navigation}: any) => {
   const [sourceLang, setSourceLang] = useState(() =>
     settingsStorage.getTranslationSourceLang(),
   );
-  const [engine, setEngine] = useState<'zeroKeyAuto' | 'customLlm'>(() => {
-    const e = settingsStorage.getTranslationEngine();
-    return e === 'customLlm' ? 'customLlm' : 'zeroKeyAuto';
-  });
+  const [engine, setEngine] = useState<'mlKitAuto' | 'ocrSpaceAuto' | 'customLlm'>(() =>
+    settingsStorage.getTranslationEngine(),
+  );
   const [customLlmUrl, setCustomLlmUrl] = useState(() =>
     settingsStorage.getCustomLlmUrl(),
   );
   const [customLlmKey, setCustomLlmKey] = useState(() =>
     settingsStorage.getCustomLlmApiKey(),
   );
-  const [bubbleStyle, setBubbleStyle] = useState<'whiteBubble' | 'darkBox'>(() =>
+  const [bubbleStyle, setBubbleStyle] = useState<'autoMatch' | 'whiteBubble' | 'darkBox'>(() =>
     settingsStorage.getTranslationBubbleStyle(),
   );
   const [isUrlFocused, setIsUrlFocused] = useState(false);
@@ -371,6 +376,10 @@ const Preferences = ({navigation}: any) => {
                 onChangeText={text => {
                   setCustomLlmUrl(text);
                   settingsStorage.setCustomLlmUrl(text);
+                  mangaTranslatorEngine.saveCustomConfig({
+                    customEndpoint: text,
+                    customApiKey: customLlmKey,
+                  });
                 }}
                 onFocus={() => setIsUrlFocused(true)}
                 onBlur={() => setIsUrlFocused(false)}
@@ -400,6 +409,10 @@ const Preferences = ({navigation}: any) => {
                 onChangeText={text => {
                   setCustomLlmKey(text);
                   settingsStorage.setCustomLlmApiKey(text);
+                  mangaTranslatorEngine.saveCustomConfig({
+                    customEndpoint: customLlmUrl,
+                    customApiKey: text,
+                  });
                 }}
                 onFocus={() => setIsKeyFocused(true)}
                 onBlur={() => setIsKeyFocused(false)}
