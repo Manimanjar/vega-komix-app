@@ -734,6 +734,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
             comicTitle: primaryTitle,
             poster: poster?.poster || poster?.background,
             providerValue,
+            totalChapters: episodeList.length || 1,
           });
           watchListStorage.recordLastReadChapter(infoUrl || chapterLink, currentChapterIndex + 1);
           watchListStorage.acknowledgeChapters(infoUrl || chapterLink);
@@ -751,6 +752,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       primaryTitle,
       poster,
       providerValue,
+      episodeList.length,
     ],
   );
 
@@ -772,6 +774,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
           comicTitle: primaryTitle,
           poster: poster?.poster || poster?.background,
           providerValue,
+          totalChapters: episodeList.length || 1,
         });
       }
     },
