@@ -126,7 +126,7 @@ export const getResolvedVersion = (): string => {
   if (pkgVer && nativeVer) {
     return compareVersions(nativeVer, pkgVer) ? pkgVer : nativeVer;
   }
-  return pkgVer || nativeVer || expoVer || '6.2.8';
+  return pkgVer || nativeVer || expoVer || '6.2.9';
 };
 
 export const CURRENT_VERSION = getResolvedVersion();
@@ -141,16 +141,21 @@ export const getResolvedBuildNumber = (): string => {
     Number(appBuild) || 0,
     Number(nativeBuild) || 0,
     Number(expoBuild) || 0,
-    328,
+    329,
   );
   return String(resolved);
 };
 
 export const BUILD_NUMBER = getResolvedBuildNumber();
 
-export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.8 Release Notes (Dec 06, 2026)
+export const CHANGELOG_CONTENT = `### 🌟 Vega Komix v6.2.9 Release Notes (Dec 06, 2026)
 
-**Build:** 328 | **Target:** Android 6.0+ (ARM64 & Universal)
+**Build:** 329 | **Target:** Android 6.0+ (ARM64 & Universal)
+
+#### 🌐 On-Device ML Kit v2 Translator & Color-Matched Overlay
+- **Instant On-Device OCR + Color Sampling:** Added native Android ML Kit Text Recognition v2 (Latin, Japanese, Korean, Chinese) with local background & ink color sampling, exact image-box alignment, and automatic fallback to Cloud OCR.space.
+- **Google Translate-Style Text Replacement:** Completely covers original foreign text with matched local background colors and contrasting text, while preserving English text untouched.
+- **Preferences Integration:** Added On-Device ML Kit + Neural engine, Auto Color-Match bubble style, expanded source languages, and wired Custom Endpoint & source language settings end-to-end.
 
 #### 🔄 Orientation Switch Scroll Freeze Fix
 - **Permanent Scroll Freedom:** Completely eliminated the stuck scroll freeze when rotating between portrait and landscape in Continuous (Webtoon) mode. Removed brittle list scroll locking and decoupled rotation effects from dynamic dependency invalidation.

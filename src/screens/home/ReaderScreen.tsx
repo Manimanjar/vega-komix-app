@@ -812,9 +812,22 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       if (!pages[pageIdx] || !chapterLink) return;
 
       const page = pages[pageIdx];
-      const langHint = mangaTranslatorEngine.detectLanguageHint(
-        `${primaryTitle} ${secondaryTitle || ''}`,
-      );
+      const configuredSource = settingsStorage.getTranslationSourceLang();
+      const sourceLangMap: Record<string, any> = {
+        ja: 'jpn',
+        ko: 'kor',
+        zh: 'chs',
+        es: 'spa',
+        fr: 'fre',
+        de: 'ger',
+        ru: 'rus',
+      };
+      const langHint =
+        configuredSource && configuredSource !== 'auto' && sourceLangMap[configuredSource]
+          ? sourceLangMap[configuredSource]
+          : mangaTranslatorEngine.detectLanguageHint(
+              `${primaryTitle} ${secondaryTitle || ''}`,
+            );
 
       // Check instant MMKV cache first (0ms)
       const cached = mangaTranslatorEngine.getCachedPageTranslation(chapterLink, pageIdx);
