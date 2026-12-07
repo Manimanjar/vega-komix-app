@@ -127,6 +127,7 @@ export enum SettingsKeys {
 
   // Vega Komix: AI Translator & Language
   ENABLE_LIVE_TRANSLATOR_BUTTON = 'enableLiveTranslatorButton',
+  AUTO_START_READER_TRANSLATOR = 'autoStartReaderTranslator',
   DEFAULT_LIVE_TRANSLATION = 'defaultLiveTranslation',
   TRANSLATION_SOURCE_LANG = 'translationSourceLang',
   TRANSLATION_TARGET_LANG = 'translationTargetLang',
@@ -1089,6 +1090,14 @@ export class SettingsStorage {
 
   setLiveTranslatorButtonEnabled(enabled: boolean): void {
     mainStorage.setBool(SettingsKeys.ENABLE_LIVE_TRANSLATOR_BUTTON, enabled);
+  }
+
+  isAutoStartReaderTranslatorEnabled(): boolean {
+    return mainStorage.getBool(SettingsKeys.AUTO_START_READER_TRANSLATOR, true);
+  }
+
+  setAutoStartReaderTranslatorEnabled(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.AUTO_START_READER_TRANSLATOR, enabled);
   }
 
   isDefaultLiveTranslation(): boolean {
