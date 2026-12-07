@@ -346,36 +346,32 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                         top: 6,
                         right: 6,
                         borderRadius: Math.min(8, activeBorderRadius),
-                        overflow: 'hidden',
-                        zIndex: 10,
+                        backgroundColor: 'rgba(0, 0, 0, 0.76)',
+                        borderWidth: 0.5,
+                        borderColor: 'rgba(255, 255, 255, 0.25)',
+                        paddingHorizontal: 6,
+                        paddingVertical: 2.5,
+                        zIndex: 20,
                         shadowColor: '#000',
                         shadowOffset: {width: 0, height: 2},
                         shadowOpacity: 0.35,
                         shadowRadius: 4,
-                        elevation: 6,
+                        elevation: 8,
                       }}>
-                      <BlurView
-                        intensity={45}
-                        tint="systemMaterialDark"
+                      <AppText
+                        role="labelSmallEmphasized"
+                        numberOfLines={1}
                         style={{
-                          backgroundColor: 'rgba(0, 0, 0, 0.45)',
-                          paddingHorizontal: 7,
-                          paddingVertical: 2.5,
+                          color: '#FFFFFF',
+                          fontWeight: '800',
+                          fontSize: 10,
+                          letterSpacing: 0.5,
+                          textShadowColor: 'rgba(0, 0, 0, 0.85)',
+                          textShadowOffset: {width: 0, height: 1},
+                          textShadowRadius: 3,
                         }}>
-                        <AppText
-                          role="labelSmallEmphasized"
-                          style={{
-                            color: '#FFFFFF',
-                            fontWeight: '800',
-                            fontSize: 10,
-                            letterSpacing: 0.6,
-                            textShadowColor: 'rgba(0, 0, 0, 0.85)',
-                            textShadowOffset: {width: 0, height: 1},
-                            textShadowRadius: 3,
-                          }}>
-                          {activeTag.trim().toUpperCase()}
-                        </AppText>
-                      </BlurView>
+                        {activeTag.trim().toUpperCase()}
+                      </AppText>
                     </View>
                   ) : null}
 
@@ -383,22 +379,19 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                     <View
                       style={{
                         position: 'absolute',
-                        top: 6,
-                        right: 6,
+                        top: 8,
+                        left: 8,
+                        width: 24,
+                        height: 24,
+                        borderRadius: 12,
                         backgroundColor: selected
                           ? colors.primary
-                          : 'rgba(0,0,0,0.55)',
-                        borderRadius: 12,
-                        width: 22,
-                        height: 22,
+                          : 'rgba(0, 0, 0, 0.5)',
+                        borderWidth: 2,
+                        borderColor: '#FFFFFF',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        zIndex: 11,
-                        elevation: 7,
-                        borderWidth: 1,
-                        borderColor: selected
-                          ? colors.primary
-                          : 'rgba(255,255,255,0.6)',
+                        zIndex: 20,
                       }}>
                       {selected ? (
                         <MaterialCommunityIcons
