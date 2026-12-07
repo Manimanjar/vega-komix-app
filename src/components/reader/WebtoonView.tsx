@@ -97,6 +97,20 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
   const [retryKey, setRetryKey] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<boolean>(false);
+  const expoImageRef = useRef<any>(null);
+  const [isAnimatedImg, setIsAnimatedImg] = useState<boolean>(() =>
+    /\.(?:gif|webp)(?:\?|$)/i.test(item.imageUrl),
+  );
+
+  useEffect(() => {
+    if (!isAnimatedImg) return;
+    const id = setInterval(() => {
+      try {
+        expoImageRef.current?.startAnimating?.()?.catch?.(() => {});
+      } catch {}
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isAnimatedImg, currentUrl]);
 
   // Soft fade-in when the image decodes: the page melts in instead of
   // popping, which makes continuous scrolling feel fluid rather than jumpy.
@@ -113,34 +127,25 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
     }
   }, [currentUrl, retryKey, fade, item.imageUrl]);
 
-  // Natural size measured on load (from the cache when this page loaded
-  // before). Known dimensions — cached, then provider-supplied — feed the box
-  // below, so a remounted page starts at its true size instead of the 1.45
-  // fallback that made scrolling up shake.
-  const [naturalSize, setNaturalSize] = useState<{width: number; height: number} | null>(() =>
-    measuredNaturalSizeCache.get(item.imageUrl) ?? null,
-  );
-  const knownDims =
-    naturalSize ??
-    (item.width && item.height && item.width > 0 && item.height > 0
-      ? {width: item.width, height: item.height}
-      : undefined);
+  const [naturalSize, setNaturalSize] = useState<{width: number; height: number} | undefined>(() => {
+    const cached = measuredNaturalSizeCache.get(item.imageUrl);
+    if (cached) return cached;
+    if (item.width && item.height && item.width > 0 && item.height > 0) {
+      return {width: item.width, height: item.height};
+    }
+    return undefined;
+  });
 
-  // The page box for the current fit mode. Width and height always come from
-  // this one computation, so the fit buttons visibly change the layout.
   const box = useMemo(
-    () => computePageBox(knownDims, screenWidth, screenHeight, scaleMode, zoomScale),
-    [knownDims, screenWidth, screenHeight, scaleMode, zoomScale],
+    () => computePageBox(naturalSize, screenWidth, screenHeight, scaleMode, zoomScale),
+    [naturalSize, screenWidth, screenHeight, scaleMode, zoomScale],
   );
-
   const [pageHeight, setPageHeight] = useState<number>(box.height);
 
-  // Update height when the box changes (mode/zoom change, or the true size loads).
   useEffect(() => {
-    setPageHeight(prev => (Math.abs(prev - box.height) > 1 ? box.height : prev));
+    setPageHeight(box.height);
   }, [box.height]);
 
-  // Trigger reload if reloadKey changes
   useEffect(() => {
     if (reloadKey > 0) {
       setLoading(true);
@@ -149,7 +154,6 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
     }
   }, [reloadKey]);
 
-  // Resolve headers (e.g. referer, cookies) asynchronously
   useEffect(() => {
     let active = true;
     resolvePageHeaders(currentUrl, item.headers).then(res => {
@@ -168,6 +172,12 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
       setLoadError(false);
       fade.value = withTiming(1, {duration: 200});
       const src = e?.source || (e.nativeEvent as any)?.source;
+      if (src?.isAnimated) {
+        setIsAnimatedImg(true);
+        try {
+          expoImageRef.current?.startAnimating?.()?.catch?.(() => {});
+        } catch {}
+      }
       const naturalWidth = src?.width || item.width;
       const naturalHeight = src?.height || item.height;
       onPageLoaded?.(index);
@@ -229,6 +239,7 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
           animatedStyle,
         ]}>
         <ExpoImage
+          ref={expoImageRef}
           key={`${currentUrl}-${retryKey}`}
           source={{
             uri: currentUrl,
@@ -238,6 +249,7 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
           // Full Screen fills the frame edge to edge, so the image must
           // cover-crop; every other mode contains the whole page.
           contentFit={scaleMode === 'full_screen' ? 'cover' : 'contain'}
+          autoplay={true}
           priority={highQualityRendering ? 'high' : 'normal'}
           recyclingKey={item.imageUrl}
           enableLiveTextInteraction={false}
@@ -921,25 +933,14 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
                   nextChapterTitle={nextChapterTitle}
                   onNextChapter={onNextChapter}
                   theme={theme}
-                  isPaged={false}
                 />
               ) : null
             }
-            onEndReachedThreshold={0.05}
-            onEndReached={() => {
-              if (onReachEnd) {
-                onReachEnd();
-              }
-            }}
-            style={{backgroundColor: themeColors.background}}
-            contentContainerStyle={{backgroundColor: themeColors.background}}
             onScroll={handleScroll}
+            onEndReached={onReachEnd}
+            onEndReachedThreshold={0.2}
             onScrollBeginDrag={() => {
               if (isRotatingRef.current) return;
-              if (jumpTimerRef.current) {
-                clearTimeout(jumpTimerRef.current);
-                jumpTimerRef.current = null;
-              }
               if (activeSliderAnchorRef.current?.timer) {
                 clearTimeout(activeSliderAnchorRef.current.timer);
               }
@@ -974,9 +975,9 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
                 } catch {}
               }, 50);
             }}
-            windowSize={highQualityRendering ? 5 : 3}
-            maxToRenderPerBatch={highQualityRendering ? 3 : 2}
-            initialNumToRender={3}
+            windowSize={highQualityRendering ? 7 : 5}
+            maxToRenderPerBatch={6}
+            initialNumToRender={5}
           />
         </Animated.View>
       </GestureDetector>
