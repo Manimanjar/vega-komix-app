@@ -257,9 +257,10 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       needsTitleTranslation(secondaryTitle || ''),
     [primaryTitle, secondaryTitle],
   );
+  const autoStartTranslator = settingsStorage.isAutoStartReaderTranslatorEnabled();
 
   const [translateEnabled, setTranslateEnabled] = useState<boolean>(
-    () => (settings.liveTranslateEnabled ?? false) || isForeignComic,
+    () => (settings.liveTranslateEnabled ?? false) || (isForeignComic && autoStartTranslator),
   );
   const [translationStatus, setTranslationStatus] = useState<TranslationStatus>('idle');
   const [translationEngineState, setTranslationEngineState] = useState<TranslationEngineState>(() =>
@@ -287,19 +288,22 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     });
   }, []);
 
-  // Reload persistent settings on focus (preserving portrait start & auto-translate for foreign comics unless user toggled)
+  // Reload persistent settings on focus (preserving portrait start & auto-translate for foreign comics only when auto-start is enabled)
   useFocusEffect(
     useCallback(() => {
       const refreshed = getEffectiveSettings();
+      const autoStart = settingsStorage.isAutoStartReaderTranslatorEnabled();
       setSettings(prev => ({
         ...refreshed,
         orientationMode: prev.orientationMode || 'portrait',
       }));
       if (!userToggledTranslateRef.current) {
-        if (isForeignComic) {
+        if (isForeignComic && autoStart) {
           setTranslateEnabled(true);
         } else if (typeof refreshed.liveTranslateEnabled === 'boolean') {
           setTranslateEnabled(refreshed.liveTranslateEnabled);
+        } else {
+          setTranslateEnabled(false);
         }
       }
     }, [getEffectiveSettings, isForeignComic]),
@@ -307,7 +311,8 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
 
   useEffect(() => {
     if (userToggledTranslateRef.current) return;
-    if (isForeignComic) {
+    const autoStart = settingsStorage.isAutoStartReaderTranslatorEnabled();
+    if (isForeignComic && autoStart) {
       setTranslateEnabled(true);
     } else if (typeof settings.liveTranslateEnabled === 'boolean' && settings.liveTranslateEnabled !== translateEnabled) {
       setTranslateEnabled(settings.liveTranslateEnabled);

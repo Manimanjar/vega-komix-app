@@ -45,6 +45,7 @@ export interface ComicThumbnailProps {
   newChaptersCount?: number;
   isNew?: boolean;
   comicLink?: string;
+  rating?: number | string;
   onLoad?: () => void;
   onError?: (error: any) => void;
 }
@@ -234,6 +235,16 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
   }, [contentFit]);
 
   const hasChapterUpdates = unreadCount > 0;
+  const numericRating =
+    typeof props.rating === 'number'
+      ? props.rating
+      : typeof props.rating === 'string'
+      ? parseFloat(props.rating)
+      : NaN;
+  const ratingLabel =
+    Number.isFinite(numericRating) && numericRating > 0
+      ? `${Math.round(numericRating * 10) / 10}★`
+      : undefined;
 
   const containerStyle: StyleProp<ViewStyle> = useMemo(
     () => [
@@ -268,6 +279,14 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
           </AppText>
         ) : null}
 
+        {ratingLabel ? (
+          <View style={styles.ratingBadgeContainer}>
+            <AppText role="labelSmallEmphasized" style={styles.ratingBadgeText}>
+              {ratingLabel}
+            </AppText>
+          </View>
+        ) : null}
+
         {/* Green +X New Chapters Badge at bottom-left corner */}
         {badgeInfo ? (
           <View style={styles.neonBadgeContainer}>
@@ -298,6 +317,14 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
         ]}
       />
       {hasChapterUpdates && <View pointerEvents="none" style={styles.updatedLeftStrip} />}
+
+      {ratingLabel ? (
+        <View style={styles.ratingBadgeContainer}>
+          <AppText role="labelSmallEmphasized" style={styles.ratingBadgeText}>
+            {ratingLabel}
+          </AppText>
+        </View>
+      ) : null}
 
       {/* Green +X New Chapters Badge at bottom-left corner */}
       {badgeInfo ? (
@@ -341,6 +368,25 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 6,
     fontSize: 11,
+  },
+  ratingBadgeContainer: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 213, 79, 0.65)',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    zIndex: 12,
+    elevation: 6,
+  },
+  ratingBadgeText: {
+    color: '#FFD54F',
+    fontWeight: '800',
+    fontSize: 10,
+    letterSpacing: 0.2,
   },
   neonBadgeContainer: {
     position: 'absolute',

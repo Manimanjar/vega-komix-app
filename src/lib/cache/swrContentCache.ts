@@ -6,7 +6,7 @@ interface CacheEnvelope<T> {
   data: T;
 }
 
-const PREFIX = 'swr_komix:';
+const PREFIX = 'swr_komix_v2:';
 
 export class SWRContentCache {
   // In-flight request deduplication map to prevent multiple identical network calls
