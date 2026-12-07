@@ -19,10 +19,10 @@ const ROMAJI_HONORIFIC_SUFFIX_RE =
   /(?:^|[\s\w])-(?:hen|san|kun|chan|sama|sensei|senpai|kouhai)\b/i;
 
 const ROMAJI_KEYWORDS_RE =
-  /\b(?:shoujo|shounen|isekai|nakadashi|oppai|hentai|doujin|doujinshi|ecchi|yuri|yaoi|harem|kawaii|sukebe|oshiri|chichi|imouto|oneechan|oniichan|okaasan|otousan|tsundere|yandere|watashi|anata|daisuki|yamete|kimochi|shota|bakunyuu|paizuri|ahegao|futanari|netorare|chikan|seifuku|kitsune|akuma|tenshi|mahou|maou|yuusha|gakuen|koukou|chuugaku|monogatari|nikki|jikan|sekai|kokoro|ouji|sensei|senpai|kouhai|chan|kun|sama|wo|ga|wa|ni|ka)\b/i;
+  /\b(?:shoujo|shounen|isekai|nakadashi|oppai|hentai|doujin|doujinshi|ecchi|yuri|yaoi|harem|kawaii|sukebe|oshiri|chichi|imouto|oneechan|oniichan|okaasan|otousan|tsundere|yandere|watashi|anata|daisuki|yamete|kimochi|shota|bakunyuu|paizuri|ahegao|futanari|netorare|chikan|seifuku|kitsune|akuma|tenshi|mahou|maou|yuusha|gakuen|koukou|chuugaku|monogatari|nikki|jikan|sekai|kokoro|ouji|ousama|sensei|senpai|kouhai|chan|kun|sama|boku|bokura|kanojo|kareshi|haha|ane|otouto|oyako|hitozuma|jukujo|jyukujo|musume|obasan|ojisan|obaasan|ojiisan|shimai|kyoudai|himitsu|hajimete|oshiego|kyoushi|gyaru|tsuma|yome|yume|yoru|onsen|ryokan|bukatsu|seito|gakusei|nemuri|sainan|torokase|sunao|narenai|kakeru|motto|zutto|dame|wo|ga|wa|ni|ka)\b/i;
 
 const ROMAJI_PARTICLE_PHRASE_RE =
-  /\b[a-z]{2,}\s+(?:no|to|de|wa|ga|wo|ni)\s+[a-z]{2,}\b/;
+  /\b[a-z]{2,}\s+(?:no|to|de|wa|ga|wo|ni|o|na|mo|kara|made)\s+[a-z]{2,}\b/i;
 
 /**
  * Detect whether a comic title needs translation (CJK, accented foreign scripts,

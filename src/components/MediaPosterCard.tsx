@@ -321,6 +321,7 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                       newChaptersCount={newChaptersCount}
                       isNew={isNew || tag === 'NEW' || cornerTag === 'NEW'}
                       comicLink={comicLink}
+                      rating={rating}
                     />
                   ) : (
                     <View
@@ -339,36 +340,29 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                     </View>
                   )}
 
-                  {activeTag != null && activeTag.trim().length > 0 ? (
+                  {!effectivePoster && activeTag != null && activeTag.trim().length > 0 ? (
                     <View
                       style={{
                         position: 'absolute',
                         top: 6,
                         right: 6,
                         borderRadius: Math.min(8, activeBorderRadius),
-                        backgroundColor: 'rgba(0, 0, 0, 0.76)',
-                        borderWidth: 0.5,
-                        borderColor: 'rgba(255, 255, 255, 0.25)',
+                        backgroundColor: 'rgba(0, 0, 0, 0.78)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(255, 213, 79, 0.65)',
                         paddingHorizontal: 6,
-                        paddingVertical: 2.5,
+                        paddingVertical: 2,
                         zIndex: 20,
-                        shadowColor: '#000',
-                        shadowOffset: {width: 0, height: 2},
-                        shadowOpacity: 0.35,
-                        shadowRadius: 4,
                         elevation: 8,
                       }}>
                       <AppText
                         role="labelSmallEmphasized"
                         numberOfLines={1}
                         style={{
-                          color: '#FFFFFF',
+                          color: '#FFD54F',
                           fontWeight: '800',
                           fontSize: 10,
-                          letterSpacing: 0.5,
-                          textShadowColor: 'rgba(0, 0, 0, 0.85)',
-                          textShadowOffset: {width: 0, height: 1},
-                          textShadowRadius: 3,
+                          letterSpacing: 0.3,
                         }}>
                         {activeTag.trim().toUpperCase()}
                       </AppText>
@@ -379,19 +373,22 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
                     <View
                       style={{
                         position: 'absolute',
-                        top: 8,
-                        left: 8,
-                        width: 24,
-                        height: 24,
-                        borderRadius: 12,
+                        top: 6,
+                        right: 6,
                         backgroundColor: selected
                           ? colors.primary
-                          : 'rgba(0, 0, 0, 0.5)',
-                        borderWidth: 2,
-                        borderColor: '#FFFFFF',
+                          : 'rgba(0,0,0,0.55)',
+                        borderRadius: 12,
+                        width: 22,
+                        height: 22,
                         alignItems: 'center',
                         justifyContent: 'center',
-                        zIndex: 20,
+                        zIndex: 11,
+                        elevation: 7,
+                        borderWidth: 1,
+                        borderColor: selected
+                          ? colors.primary
+                          : 'rgba(255,255,255,0.6)',
                       }}>
                       {selected ? (
                         <MaterialCommunityIcons
