@@ -115,6 +115,9 @@ const Preferences = ({navigation}: any) => {
   const [liveTranslatorButton, setLiveTranslatorButton] = useState(() =>
     settingsStorage.isLiveTranslatorButtonEnabled(),
   );
+  const [autoStartTranslator, setAutoStartTranslator] = useState(() =>
+    settingsStorage.isAutoStartReaderTranslatorEnabled(),
+  );
   const [sourceLang, setSourceLang] = useState(() =>
     settingsStorage.getTranslationSourceLang(),
   );
@@ -331,6 +334,16 @@ const Preferences = ({navigation}: any) => {
             onValueChange={next => {
               setLiveTranslatorButton(next);
               settingsStorage.setLiveTranslatorButtonEnabled(next);
+            }}
+          />
+
+          <SettingsSwitchRow
+            title="Auto-Start Translator for Foreign Comics"
+            description="Automatically start live translation in the reader when a foreign language is detected. Turn off to start manually via the reader button."
+            value={autoStartTranslator}
+            onValueChange={next => {
+              setAutoStartTranslator(next);
+              settingsStorage.setAutoStartReaderTranslatorEnabled(next);
             }}
           />
 
