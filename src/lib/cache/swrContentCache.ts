@@ -114,11 +114,14 @@ export class SWRContentCache {
    */
   hasChanged(cached: Post[] | null | undefined, fresh: Post[]): boolean {
     if (!cached || cached.length !== fresh.length) return true;
-    for (let i = 0; i < Math.min(cached.length, 5); i++) {
+    for (let i = 0; i < Math.min(cached.length, 10); i++) {
       if (
         cached[i].link !== fresh[i].link ||
         cached[i].title !== fresh[i].title ||
-        cached[i].image !== fresh[i].image
+        cached[i].image !== fresh[i].image ||
+        cached[i].rating !== fresh[i].rating ||
+        cached[i].chapterCount !== fresh[i].chapterCount ||
+        cached[i].views !== fresh[i].views
       ) {
         return true;
       }
