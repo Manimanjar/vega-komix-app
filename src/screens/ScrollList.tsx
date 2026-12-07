@@ -244,37 +244,32 @@ const ScrollListCard = memo(({
               top: 5,
               right: 5,
               borderRadius: 5,
-              overflow: 'hidden',
-              zIndex: 10,
-              elevation: 6,
-              backgroundColor: 'rgba(0, 0, 0, 0.65)',
+              zIndex: 20,
+              elevation: 8,
+              backgroundColor: 'rgba(0, 0, 0, 0.76)',
+              borderWidth: 0.5,
+              borderColor: 'rgba(255, 255, 255, 0.25)',
+              paddingHorizontal: 6,
+              paddingVertical: 2,
               shadowColor: '#000',
               shadowOffset: { width: 0, height: 2 },
               shadowOpacity: 0.35,
               shadowRadius: 4,
             }}>
-            <BlurView
-              intensity={45}
-              tint="systemMaterialDark"
+            <AppText
+              role="labelSmallEmphasized"
+              numberOfLines={1}
               style={{
-                backgroundColor: 'rgba(0, 0, 0, 0.20)',
-                paddingHorizontal: 6,
-                paddingVertical: 2,
+                color: '#FFFFFF',
+                fontWeight: '800',
+                fontSize: 9.5,
+                letterSpacing: 0.5,
+                textShadowColor: 'rgba(0, 0, 0, 0.85)',
+                textShadowOffset: { width: 0, height: 1 },
+                textShadowRadius: 3,
               }}>
-              <AppText
-                role="labelSmallEmphasized"
-                style={{
-                  color: '#FFFFFF',
-                  fontWeight: '800',
-                  fontSize: 9.5,
-                  letterSpacing: 0.5,
-                  textShadowColor: 'rgba(0, 0, 0, 0.85)',
-                  textShadowOffset: { width: 0, height: 1 },
-                  textShadowRadius: 3,
-                }}>
-                {activeTag.toUpperCase()}
-              </AppText>
-            </BlurView>
+              {activeTag.toUpperCase()}
+            </AppText>
           </View>
         ) : null}
         {bottomRightText ? (
@@ -478,8 +473,7 @@ const ScrollList = ({ route }: Props): React.ReactElement => {
     );
   }, [posts, multiChapterOn, ratingSort, viewsSort]);
 
-  const listData: ListItem[] =
-    posts.length === 0 && isLoading ? skeletons : sortedPosts;
+  const listData: ListItem[] = sortedPosts.length > 0 ? sortedPosts : (isLoading ? skeletons : []);
 
   const renderSkeletonItem = () => {
     const defaultSkeletonHeight = Math.round(gridPosterWidth / dominantRatio);

@@ -3,12 +3,12 @@
     "name": "Vega Komix",
     "displayName": "Vega Komix",
     "slug": "vega-komix",
-    "version": "6.2.15",
+    "version": "6.2.16",
     "scheme": "vegakomix",
     "orientation": "default",
     "android": {
       "package": "com.vegakomix.app",
-      "versionCode": 335
+      "versionCode": 336
     }
   }
 }

@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -160,6 +160,20 @@ export const ReaderImage: React.FC<ReaderImageProps> = ({
   const [loadProgress, setLoadProgress] = useState<number>(0);
   const [loadError, setLoadError] = useState<boolean>(false);
   const [retryKey, setRetryKey] = useState<number>(0);
+  const expoImageRef = useRef<any>(null);
+  const [isAnimatedImg, setIsAnimatedImg] = useState<boolean>(() =>
+    /\.(?:gif|webp)(?:\?|$)/i.test(imageUrl),
+  );
+
+  useEffect(() => {
+    if (!isAnimatedImg) return;
+    const id = setInterval(() => {
+      try {
+        expoImageRef.current?.startAnimating?.()?.catch?.(() => {});
+      } catch {}
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isAnimatedImg, currentUrl]);
 
   // Trigger reload if reloadKey changes
   useEffect(() => {
@@ -481,12 +495,14 @@ export const ReaderImage: React.FC<ReaderImageProps> = ({
             animatedStyle,
           ]}>
           <ExpoImage
+            ref={expoImageRef}
             key={`${currentUrl}-${retryKey}`}
             source={{
               uri: currentUrl,
               headers: resolvedHeaders,
             }}
             contentFit={isWebtoon ? 'fill' : scaleMode === 'full_screen' ? 'cover' : 'contain'}
+            autoplay={true}
             priority={highQualityRendering ? 'high' : 'normal'}
             recyclingKey={currentUrl}
             enableLiveTextInteraction={false}
@@ -515,6 +531,12 @@ export const ReaderImage: React.FC<ReaderImageProps> = ({
               fade.value = withTiming(1, {duration: 200});
               onPageLoaded?.(index);
               const src = e.source;
+              if (src?.isAnimated) {
+                setIsAnimatedImg(true);
+                try {
+                  expoImageRef.current?.startAnimating?.()?.catch?.(() => {});
+                } catch {}
+              }
               if (src && src.width > 0 && src.height > 0) {
                 const ratio = src.width / src.height;
                 setImageRatio(ratio);
