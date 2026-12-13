@@ -97,12 +97,14 @@ class TurboPreloader {
     allChapters = [],
     currentChapterIndex = 0,
     providerValue = '',
+    isDescending = false,
   }: {
     pages: PageImage[];
     currentPageIndex: number;
     allChapters?: EpisodeLink[];
     currentChapterIndex?: number;
     providerValue?: string;
+    isDescending?: boolean;
   }): Promise<void> {
     if (!pages || pages.length === 0) return;
 
@@ -157,8 +159,8 @@ class TurboPreloader {
     // When user reaches >= 75% scroll or last 5 pages of the current chapter
     const handoffThreshold = Math.min(Math.floor(totalPages * 0.75), Math.max(0, totalPages - 5));
     if (currentPageIndex >= handoffThreshold && allChapters.length > 0) {
-      const nextIndex = currentChapterIndex + 1;
-      if (nextIndex < allChapters.length) {
+      const nextIndex = isDescending ? currentChapterIndex - 1 : currentChapterIndex + 1;
+      if (nextIndex >= 0 && nextIndex < allChapters.length) {
         const nextChapter = allChapters[nextIndex];
         if (
           nextChapter?.link &&

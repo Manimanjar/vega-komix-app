@@ -39,6 +39,10 @@ import {
   saveStoredReaderProgress,
 } from '../../components/reader/readerStorage';
 import {isChapterListDescending} from '../../lib/reader/chapterChronology';
+import {
+  comicPreferencesStorage,
+  toInternalReadingMode,
+} from '../../services/comicPreferencesStorage';
 import useContentStore from '../../lib/zustand/contentStore';
 import useWatchListStore from '../../lib/zustand/watchListStore';
 import useContinueWatchingStore from '../../lib/zustand/continueWatchingStore';
@@ -479,6 +483,11 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
       link: route.params.link,
     };
     if (route.params.link) {
+      const perComicPref = comicPreferencesStorage.getPreferences(route.params.link);
+      const resolvedMode =
+        toInternalReadingMode(perComicPref?.readingMode) ||
+        settingsStorage.getDefaultReadingMode() ||
+        'webtoon';
       saveStoredReaderProgress({
         comicLink: route.params.link,
         chapterId: firstChapter.link || route.params.link,
@@ -486,10 +495,11 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
         chapterIndex: firstIndex,
         currentPageIndex: 0,
         totalPages: 0,
-        readingMode: 'webtoon',
+        readingMode: resolvedMode,
         comicTitle: displayTitle,
         poster: posterImage,
         providerValue,
+        totalChapters: chapters.length || undefined,
       });
     }
     rootNavigation.navigate('Player', {

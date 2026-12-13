@@ -101,10 +101,20 @@ export const ReaderHUD: React.FC<ReaderHUDProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const [chapterModalVisible, setChapterModalVisible] = useState(false);
+  const chapterScrollRef = useRef<ScrollView>(null);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubbingValue, setScrubbingValue] = useState<number | null>(null);
   // Translated title in the top bar (cache is usually warm from Detail).
   const {translated: translatedTitle} = useTranslatedTitle(title);
+
+  useEffect(() => {
+    if (!chapterModalVisible) return;
+    const t = setTimeout(() => {
+      const targetY = Math.max(0, currentChapterIndex * 46 - 140);
+      chapterScrollRef.current?.scrollTo({y: targetY, animated: false});
+    }, 60);
+    return () => clearTimeout(t);
+  }, [chapterModalVisible, currentChapterIndex]);
 
   // Video-player style in/out: the bars melt in (fade + slide from the
   // screen edge) instead of popping, and melt out the same way before the
@@ -358,8 +368,10 @@ export const ReaderHUD: React.FC<ReaderHUDProps> = ({
           bottomBarStyle,
           {
             paddingBottom: Math.max(insets.bottom, 14),
+            overflow: 'hidden',
           },
         ]}>
+        <BlurView intensity={70} tint="dark" style={StyleSheet.absoluteFill} />
         {/* Zoom Adjustment Control Row */}
         {onZoomChange && (
           <View style={styles.zoomRow}>
@@ -593,7 +605,7 @@ export const ReaderHUD: React.FC<ReaderHUDProps> = ({
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={{maxHeight: 380}}>
+            <ScrollView ref={chapterScrollRef} style={{maxHeight: 380}}>
               {allChapters.map((ch, idx) => {
                 const isSelected = idx === currentChapterIndex;
                 return (
@@ -672,12 +684,13 @@ const styles = StyleSheet.create({
   },
   titleContainer: {
     flex: 1,
-    marginHorizontal: 10,
+    minWidth: 80,
+    marginHorizontal: 8,
   },
   topRightActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 5,
   },
   readingModePill: {
     flexDirection: 'row',

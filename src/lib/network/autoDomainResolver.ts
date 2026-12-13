@@ -1,6 +1,7 @@
 import {parse} from 'tldts';
 import {mainStorage} from '../storage/StorageService';
 import {extensionStorage} from '../storage/extensionStorage';
+import {settingsStorage} from '../storage/SettingsStorage';
 
 const RESOLVED_DOMAINS_KEY = 'resolvedDomainsMap';
 const REMOTE_REGISTRY_CACHE_KEY = 'remoteDomainsRegistryCache';
@@ -147,6 +148,7 @@ export class AutoDomainResolver {
    */
   public rewriteUrlWithResolvedDomain(originalUrl: string): string {
     if (!originalUrl || typeof originalUrl !== 'string') return originalUrl;
+    if (!settingsStorage.isAutoDomainResolverEnabled()) return originalUrl;
     this.loadFromStorage();
 
     const trimmed = originalUrl.trim();
@@ -378,6 +380,10 @@ export class AutoDomainResolver {
       } catch {}
     }
     hostname = hostname.toLowerCase();
+
+    if (!settingsStorage.isAutoDomainResolverEnabled()) {
+      return hostname;
+    }
 
     // Check if already rewritten and alive
     if (!options.forceProbe && this.inMemoryMap.has(hostname)) {

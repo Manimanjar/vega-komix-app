@@ -42,6 +42,7 @@ interface PagedViewProps {
   onRetryTranslation?: (pageIndex: number) => void;
   splitDoubleSpreads?: boolean;
   highQualityRendering?: boolean;
+  disableTapZones?: boolean;
   onZoomChange?: (newScale: number) => void;
 }
 
@@ -82,6 +83,7 @@ export const PagedView: React.FC<PagedViewProps> = ({
   onRetryTranslation,
   splitDoubleSpreads = true,
   highQualityRendering = true,
+  disableTapZones = false,
   onZoomChange,
 }) => {
   const {width: windowWidth, height: windowHeight} = useWindowDimensions();
@@ -316,10 +318,18 @@ export const PagedView: React.FC<PagedViewProps> = ({
       !isJumpingRef.current &&
       Math.abs(activeGroupIndex - lastTargetIndex.current) > 0
     ) {
+      const currentGroup = spreadGroups[lastTargetIndex.current];
+      const alreadyShowingCurrentPage =
+        currentGroup &&
+        !currentGroup.isEndOfChapter &&
+        (currentGroup.indexA === currentPageIndex || currentGroup.indexB === currentPageIndex);
+      if (alreadyShowingCurrentPage) {
+        return;
+      }
       lastTargetIndex.current = activeGroupIndex;
       goToGroupIndex(activeGroupIndex, false);
     }
-  }, [activeGroupIndex, goToGroupIndex]);
+  }, [activeGroupIndex, goToGroupIndex, spreadGroups, currentPageIndex]);
 
   // Stay on the SAME page across an orientation change. The window size
   // change regroups spreads (pairs become singles and back) and resizes every
@@ -420,7 +430,7 @@ export const PagedView: React.FC<PagedViewProps> = ({
   const renderSpreadGroup = useCallback(
     ({item}: {item: SpreadPageGroup}) => {
       const handleImageSingleTap = (tapX: number) => {
-        if (interactionMode === 'one_tap') {
+        if (interactionMode === 'one_tap' && !disableTapZones) {
           const leftB = windowWidth * 0.28;
           const rightB = windowWidth * 0.72;
           if (tapX >= leftB && tapX <= rightB) {
@@ -431,7 +441,7 @@ export const PagedView: React.FC<PagedViewProps> = ({
             handleRightTap();
           }
         } else {
-          // In swipe mode: center 44% toggles HUD; edges do not block
+          // In swipe mode (or when tap zones disabled): center 44% toggles HUD
           const leftB = windowWidth * 0.28;
           const rightB = windowWidth * 0.72;
           if (tapX >= leftB && tapX <= rightB) {
@@ -495,6 +505,11 @@ export const PagedView: React.FC<PagedViewProps> = ({
                 activeBitmap={turboPreloader.isPageBitmapActive(leftIndex, currentPageIndex)}
                 translateEnabled={translateEnabled}
                 translationBubbles={pageTranslations?.[leftIndex]?.bubbles}
+                translationError={
+                  pageTranslations?.[leftIndex]?.status === 'error'
+                    ? pageTranslations[leftIndex].errorMessage || 'Translation failed'
+                    : undefined
+                }
                 onRetryTranslation={onRetryTranslation ? () => onRetryTranslation(leftIndex) : undefined}
                 onPageLoaded={onPageLoaded}
                 highQualityRendering={highQualityRendering}
@@ -522,6 +537,11 @@ export const PagedView: React.FC<PagedViewProps> = ({
                 activeBitmap={turboPreloader.isPageBitmapActive(rightIndex, currentPageIndex)}
                 translateEnabled={translateEnabled}
                 translationBubbles={pageTranslations?.[rightIndex]?.bubbles}
+                translationError={
+                  pageTranslations?.[rightIndex]?.status === 'error'
+                    ? pageTranslations[rightIndex].errorMessage || 'Translation failed'
+                    : undefined
+                }
                 onRetryTranslation={onRetryTranslation ? () => onRetryTranslation(rightIndex) : undefined}
                 onPageLoaded={onPageLoaded}
                 highQualityRendering={highQualityRendering}
@@ -576,6 +596,11 @@ export const PagedView: React.FC<PagedViewProps> = ({
                 activeBitmap={turboPreloader.isPageBitmapActive(item.indexA, currentPageIndex)}
                 translateEnabled={translateEnabled}
                 translationBubbles={pageTranslations?.[item.indexA]?.bubbles}
+                translationError={
+                  pageTranslations?.[item.indexA]?.status === 'error'
+                    ? pageTranslations[item.indexA].errorMessage || 'Translation failed'
+                    : undefined
+                }
                 onRetryTranslation={onRetryTranslation ? () => onRetryTranslation(item.indexA) : undefined}
                 onRatioMeasured={ratio => handleRatioMeasured(item.indexA, ratio)}
                 onPageLoaded={onPageLoaded}
@@ -617,6 +642,11 @@ export const PagedView: React.FC<PagedViewProps> = ({
             activeBitmap={turboPreloader.isPageBitmapActive(item.indexA, currentPageIndex)}
             translateEnabled={translateEnabled}
             translationBubbles={pageTranslations?.[item.indexA]?.bubbles}
+            translationError={
+              pageTranslations?.[item.indexA]?.status === 'error'
+                ? pageTranslations[item.indexA].errorMessage || 'Translation failed'
+                : undefined
+            }
             onRetryTranslation={onRetryTranslation ? () => onRetryTranslation(item.indexA) : undefined}
             onRatioMeasured={ratio => handleRatioMeasured(item.indexA, ratio)}
             onPageLoaded={onPageLoaded}
@@ -648,6 +678,7 @@ export const PagedView: React.FC<PagedViewProps> = ({
       handleRatioMeasured,
       highQualityRendering,
       interactionMode,
+      disableTapZones,
       handleLeftTap,
       handleRightTap,
       onZoomChange,
@@ -711,8 +742,8 @@ export const PagedView: React.FC<PagedViewProps> = ({
         removeClippedSubviews={true}
       />
 
-      {/* Tap & HUD Toggle Overlay: rendered only in one_tap mode; swipe mode delegates single-tap to ReaderImage so pinch/zoom are 100% unrestricted */}
-      {interactionMode === 'one_tap' && (
+      {/* Tap & HUD Toggle Overlay: rendered only in one_tap mode when tap zones are enabled */}
+      {interactionMode === 'one_tap' && !disableTapZones && (
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           {/* Left Edge: 28% width */}
           <Pressable

@@ -28,6 +28,7 @@ import {instantChapterLauncher} from '../../lib/reader/instantChapterLauncher';
 import {
   isChapterListDescending,
   getChronologicalNavigation,
+  extractChapterNumber,
 } from '../../lib/reader/chapterChronology';
 import {
   comicPreferencesStorage,
@@ -125,7 +126,9 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   }, []);
   const [hudVisible, setHudVisible] = useState<boolean>(false);
   const [settingsSheetVisible, setSettingsSheetVisible] = useState<boolean>(false);
-  const [quality, setQuality] = useState<'original' | 'compressed'>('original');
+  const [quality, setQuality] = useState<'original' | 'compressed'>(() =>
+    settingsStorage.getImageQuality() === 'dataSaver' ? 'compressed' : 'original',
+  );
   const [isIncognito, setIsIncognito] = useState<boolean>(false);
   const [turboStats, setTurboStats] = useState<TurboStats>(() =>
     turboPreloader.getStats(),
@@ -544,17 +547,33 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       // Instant progressive chunking helper: renders first 5 pages immediately, then streams rest
       const applyPagesProgressively = (rawPages: any[]) => {
         if (!active) return;
-        const normalize = (item: any, idx: number): ReaderPageItem => {
-          const rawUrl = item.imageUrl || item.link || item.url || '';
-          const imgUrl = cleanHighResImageUrl(autoDomainResolver.rewriteUrlWithResolvedDomain(rawUrl));
+        const normalize = (item: any, idx: number): ReaderPageItem | null => {
+          const rawUrl =
+            typeof item === 'string'
+              ? item
+              : item?.imageUrl || item?.link || item?.url || '';
+          const imgUrl = cleanHighResImageUrl(
+            autoDomainResolver.rewriteUrlWithResolvedDomain(rawUrl),
+          );
+          if (!imgUrl) return null;
           return {
-            index: typeof item.index === 'number' ? item.index : idx,
+            index: typeof item?.index === 'number' ? item.index : idx,
             imageUrl: imgUrl,
-            width: item.width,
-            height: item.height,
-            headers: item.headers,
+            width: item?.width,
+            height: item?.height,
+            headers: item?.headers,
           };
         };
+
+        const normalizedAll = rawPages
+          .map(normalize)
+          .filter((p): p is ReaderPageItem => p !== null);
+
+        if (normalizedAll.length === 0) {
+          setPageError('No valid page images returned by provider');
+          setLoadingPages(false);
+          return;
+        }
 
         const targetLinkForResume = infoUrl || chapterLink;
         const savedForResume = targetLinkForResume ? getStoredReaderProgress(targetLinkForResume) : null;
@@ -563,11 +582,10 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
             ? savedForResume.currentPageIndex
             : 0;
 
-        if (rawPages.length <= 5 || resumePageIdx >= 5) {
-          const normalized = rawPages.map(normalize);
-          setPages(normalized);
+        if (normalizedAll.length <= 5 || resumePageIdx >= 5) {
+          setPages(normalizedAll);
           setLoadingPages(false);
-          instantChapterLauncher.preloadPageImages(rawPages);
+          instantChapterLauncher.preloadPageImages(normalizedAll);
           instantChapterLauncher.preloadSerialSequence(
             episodeList,
             currentChapterIndex,
@@ -576,7 +594,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
           );
         } else {
           // Instant initial render (< 300ms): Mount first 5 pages immediately
-          const initialChunk = rawPages.slice(0, 5).map(normalize);
+          const initialChunk = normalizedAll.slice(0, 5);
           setPages(initialChunk);
           setLoadingPages(false);
           instantChapterLauncher.preloadPageImages(initialChunk);
@@ -584,9 +602,8 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
           // Stream / append the full chapter on the next frame without dropping 60fps
           setTimeout(() => {
             if (active) {
-              const fullList = rawPages.map(normalize);
-              setPages(fullList);
-              instantChapterLauncher.preloadPageImages(rawPages);
+              setPages(normalizedAll);
+              instantChapterLauncher.preloadPageImages(normalizedAll);
               instantChapterLauncher.preloadSerialSequence(
                 episodeList,
                 currentChapterIndex,
@@ -652,11 +669,15 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
           return;
         }
 
-        // 4. Instant Chapter Launcher Cache Check (0ms cached open)
-        const cachedManifest = instantChapterLauncher.getCachedPages(chapterLink, providerValue);
-        if (cachedManifest && cachedManifest.length > 0 && active) {
-          applyPagesProgressively(cachedManifest);
-          return;
+        // 4. Instant Chapter Launcher Cache Check (bypassed when user taps Reload / Retry)
+        if (reloadKey > 0) {
+          instantChapterLauncher.invalidateChapter(chapterLink, providerValue);
+        } else {
+          const cachedManifest = instantChapterLauncher.getCachedPages(chapterLink, providerValue);
+          if (cachedManifest && cachedManifest.length > 0 && active) {
+            applyPagesProgressively(cachedManifest);
+            return;
+          }
         }
 
         // 5. Fallback to online provider with failover support
@@ -714,18 +735,20 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     return () => {
       active = false;
     };
-  }, [chapterLink, providerValue, primaryTitle, chapterTitle, currentChapter?.id]);
+  }, [chapterLink, providerValue, primaryTitle, chapterTitle, currentChapter?.id, reloadKey]);
 
-  // Hardware Volume Keys: Turn pages
+  const handlePageChangeRef = useRef<(newPageIndex: number) => void>(() => {});
+
+  // Hardware Volume Keys: Turn pages & record progress
   const handlePrevPage = useCallback(() => {
-    setCurrentPageIndex(prev => Math.max(0, prev - 1));
-    showPageIndicator();
-  }, [showPageIndicator]);
+    const target = Math.max(0, currentPageIndexRef.current - 1);
+    handlePageChangeRef.current(target);
+  }, []);
 
   const handleNextPage = useCallback(() => {
-    setCurrentPageIndex(prev => Math.min(pages.length - 1, prev + 1));
-    showPageIndicator();
-  }, [pages.length, showPageIndicator]);
+    const target = Math.min(Math.max(0, pages.length - 1), currentPageIndexRef.current + 1);
+    handlePageChangeRef.current(target);
+  }, [pages.length]);
 
   useVolumeKeyTurn({
     enabled: settings.volumeKeysEnabled,
@@ -742,9 +765,10 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         allChapters: episodeList,
         currentChapterIndex,
         providerValue,
+        isDescending,
       });
     }
-  }, [pages, currentPageIndex, episodeList, currentChapterIndex, providerValue]);
+  }, [pages, currentPageIndex, episodeList, currentChapterIndex, providerValue, isDescending]);
 
   const saveProgressTimer = useRef<any>(null);
 
@@ -780,7 +804,12 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
             providerValue,
             totalChapters: episodeList.length || 1,
           });
-          watchListStorage.recordLastReadChapter(infoUrl || chapterLink, currentChapterIndex + 1);
+          const chronoChapterNum =
+            extractChapterNumber(currentChapter) ??
+            (isDescending
+              ? Math.max(1, episodeList.length - currentChapterIndex)
+              : currentChapterIndex + 1);
+          watchListStorage.recordLastReadChapter(infoUrl || chapterLink, chronoChapterNum);
           watchListStorage.acknowledgeChapters(infoUrl || chapterLink);
         }, 400);
       }
@@ -790,15 +819,19 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       infoUrl,
       chapterLink,
       chapterTitle,
+      currentChapter,
       currentChapterIndex,
+      isDescending,
       pages.length,
       settings.readingMode,
       primaryTitle,
       poster,
       providerValue,
       episodeList.length,
+      showPageIndicator,
     ],
   );
+  handlePageChangeRef.current = handlePageChange;
 
   // Handle direct slider commit (jump directly to target page with animated: false)
   const handlePageSliderCommit = useCallback(
@@ -911,16 +944,17 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     };
   }, [chapterLink]);
 
-  // Live Translate auto-trigger: translate current page immediately and next page in background
+  // Live Translate auto-trigger: translate current page immediately and next 2 pages in background
   useEffect(() => {
     if (!translateEnabled || pages.length === 0) return;
 
-    // 1. Immediately translate current page
     triggerPageTranslation(currentPageIndex);
 
-    // 2. Pre-translate next page in background
     if (currentPageIndex + 1 < pages.length) {
       triggerPageTranslation(currentPageIndex + 1);
+    }
+    if (currentPageIndex + 2 < pages.length) {
+      triggerPageTranslation(currentPageIndex + 2);
     }
   }, [translateEnabled, currentPageIndex, pages, triggerPageTranslation]);
 
@@ -1130,12 +1164,25 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
 
   // Toggle Quality (Original vs Compressed / Data Saver)
   const handleToggleQuality = useCallback(() => {
-    setQuality(q => (q === 'original' ? 'compressed' : 'original'));
-    ToastAndroid.show(
-      quality === 'original' ? 'Switched to Compressed (Data Saver)' : 'Switched to Original Quality',
-      ToastAndroid.SHORT,
-    );
-  }, [quality]);
+    setQuality(q => {
+      const next = q === 'original' ? 'compressed' : 'original';
+      settingsStorage.setImageQuality(next === 'compressed' ? 'dataSaver' : 'raw');
+      ToastAndroid.show(
+        next === 'compressed' ? 'Switched to Compressed (Data Saver)' : 'Switched to Original Quality',
+        ToastAndroid.SHORT,
+      );
+      return next;
+    });
+  }, []);
+
+  // Safe top-bar Back: lock portrait on mobile before popping so there is no landscape flash
+  const handleGoBack = useCallback(() => {
+    if (!isTV) {
+      Orientation.lockToPortrait();
+      navigation.setOptions({orientation: 'portrait'});
+    }
+    navigation.goBack();
+  }, [navigation]);
 
   // Open WAF WebView Bypass
   const handleOpenWafBypass = useCallback(() => {
@@ -1276,7 +1323,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
           translateEnabled={translateEnabled}
           pageTranslations={pageTranslations}
           onRetryTranslation={handleRetryTranslation}
-          highQualityRendering={settings.highQualityRendering ?? true}
+          highQualityRendering={(settings.highQualityRendering ?? true) && quality !== 'compressed'}
         />
       ) : (
         <PagedView
@@ -1299,9 +1346,10 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
           reloadKey={reloadKey}
           cropWhiteBorders={settings.cropWhiteBorders}
           theme={settings.theme}
+          disableTapZones={settings.disableTapZonesInWebtoon}
           interactionMode={interactionMode}
           splitDoubleSpreads={settings.splitDoubleSpreads ?? true}
-          highQualityRendering={settings.highQualityRendering ?? true}
+          highQualityRendering={(settings.highQualityRendering ?? true) && quality !== 'compressed'}
           translateEnabled={translateEnabled}
           pageTranslations={pageTranslations}
           onRetryTranslation={handleRetryTranslation}
@@ -1377,7 +1425,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         zoomScale={settings.zoomScale}
         onZoomChange={handleZoomChange}
         onToggleTranslate={settingsStorage.isLiveTranslatorButtonEnabled() ? handleToggleTranslate : undefined}
-        onBack={navigation.goBack}
+        onBack={handleGoBack}
         onSelectChapter={handleSelectChapter}
         onPrevChapter={handlePrevChapter}
         onNextChapter={handleNextChapter}

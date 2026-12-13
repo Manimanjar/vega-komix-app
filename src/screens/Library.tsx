@@ -581,6 +581,8 @@ const Library = () => {
         onLayout={index === 0 ? updateFirstCardNode : undefined}
         title={item.title}
         poster={item.poster}
+        rating={(item as any).rating}
+        chapterCount={item.totalReleasedChapters ?? item.lastKnownChapterCount}
         width={itemWidth}
         newChaptersCount={unreadCount}
         isNew={isComicNew}

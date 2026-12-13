@@ -14,14 +14,16 @@ export function cleanHighResImageUrl(url: string): string {
   if (!url) return '';
   let clean = url.trim();
 
-  // Filter placeholder / tracking / spinner assets
+  // Filter placeholder / tracking / spinner assets (match basename/extension, never path folders like /downloading/)
   const lower = clean.toLowerCase();
+  const withoutQuery = lower.split(/[?#]/)[0];
+  const fileName = withoutQuery.split('/').pop() || '';
   if (
     lower.includes('dflazy') ||
-    lower.includes('1x1') ||
-    lower.endsWith('.svg') ||
-    lower.includes('spinner') ||
-    lower.includes('loading')
+    withoutQuery.endsWith('.svg') ||
+    fileName.includes('1x1') ||
+    fileName.includes('spinner') ||
+    /^loading[-_.]/.test(fileName)
   ) {
     return '';
   }

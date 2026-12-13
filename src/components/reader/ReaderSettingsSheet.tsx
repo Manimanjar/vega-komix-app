@@ -266,32 +266,34 @@ export const ReaderSettingsSheet: React.FC<ReaderSettingsSheetProps> = ({
                   />
                 </View>
 
-                {/* Split Double-Page Spreads */}
-                <View style={[styles.warmFilterRow, {marginTop: 10}]}>
-                  <View style={{flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1}}>
-                    <MaterialCommunityIcons
-                      name="book-open-page-variant-outline"
-                      size={22}
-                      color={isSplitSpreads ? '#00E5FF' : '#71717A'}
-                    />
-                    <View style={{flex: 1}}>
-                      <AppText role="titleSmall" style={{color: '#FFFFFF'}}>
-                        Split Double-Page Spreads
-                      </AppText>
-                      <AppText role="bodySmall" style={{color: '#71717A'}}>
-                        Split wide 2-page landscape scans into two portrait pages
-                      </AppText>
+                {/* Split Double-Page Spreads (Paged / Manga modes only) */}
+                {settings.readingMode !== 'webtoon' && (
+                  <View style={[styles.warmFilterRow, {marginTop: 10}]}>
+                    <View style={{flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1}}>
+                      <MaterialCommunityIcons
+                        name="book-open-page-variant-outline"
+                        size={22}
+                        color={isSplitSpreads ? '#00E5FF' : '#71717A'}
+                      />
+                      <View style={{flex: 1}}>
+                        <AppText role="titleSmall" style={{color: '#FFFFFF'}}>
+                          Split Double-Page Spreads
+                        </AppText>
+                        <AppText role="bodySmall" style={{color: '#71717A'}}>
+                          Split wide 2-page landscape scans into two portrait pages
+                        </AppText>
+                      </View>
                     </View>
+                    <Switch
+                      value={isSplitSpreads}
+                      onValueChange={splitDoubleSpreads =>
+                        onUpdateSettings({splitDoubleSpreads})
+                      }
+                      thumbColor={isSplitSpreads ? '#00E5FF' : '#71717A'}
+                      trackColor={{false: '#27272A', true: 'rgba(0, 229, 255, 0.4)'}}
+                    />
                   </View>
-                  <Switch
-                    value={isSplitSpreads}
-                    onValueChange={splitDoubleSpreads =>
-                      onUpdateSettings({splitDoubleSpreads})
-                    }
-                    thumbColor={isSplitSpreads ? '#00E5FF' : '#71717A'}
-                    trackColor={{false: '#27272A', true: 'rgba(0, 229, 255, 0.4)'}}
-                  />
-                </View>
+                )}
 
                 {/* High-Quality 32-Bit Image Rendering */}
                 <View style={[styles.warmFilterRow, {marginTop: 10}]}>

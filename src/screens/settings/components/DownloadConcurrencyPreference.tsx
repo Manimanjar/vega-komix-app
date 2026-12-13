@@ -248,6 +248,7 @@ const DownloadConcurrencyPreference = ({
           divider={false}
           onValueChange={next => {
             settingsStorage.setExportAsCbzEnabled(next);
+            settingsStorage.setCbzDownloadFormat(next ? 'cbz' : 'folder');
             setExportAsCbz(next);
           }}
         />

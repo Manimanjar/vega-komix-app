@@ -125,29 +125,29 @@ export async function fetchPagesWithFailover(
         }
       }
 
-      let pages: PageImage[] = [];
-      if (list.length > 0) {
-        // If items have imageUrl, it's PageImage[]
-        if (typeof (list[0] as any)?.imageUrl === 'string') {
-          pages = list as unknown as PageImage[];
-        } else if (typeof (list[0] as any)?.link === 'string') {
-          pages = list.map((item: any, idx: number) => ({
-            index: idx + 1,
-            imageUrl: item.link,
-            headers: item.headers,
-          }));
-        }
-      }
+      const pages: PageImage[] = list
+        .map((item: any, idx: number): PageImage | null => {
+          const rawUrl =
+            typeof item === 'string'
+              ? item
+              : item?.imageUrl || item?.link || item?.url || '';
+          const cleaned = cleanHighResImageUrl(
+            autoDomainResolver.rewriteUrlWithResolvedDomain(rawUrl),
+          );
+          if (!cleaned) return null;
+          return {
+            index: typeof item?.index === 'number' ? item.index : idx,
+            imageUrl: cleaned,
+            width: item?.width,
+            height: item?.height,
+            headers: item?.headers,
+          };
+        })
+        .filter((p): p is PageImage => p !== null);
 
       if (pages.length > 0) {
-        // Normalize page image URLs with autoDomainResolver and clean high-res cleaner
-        const resolvedPages = pages.map(p => ({
-          ...p,
-          imageUrl: cleanHighResImageUrl(autoDomainResolver.rewriteUrlWithResolvedDomain(p.imageUrl)),
-        }));
-
         return {
-          pages: resolvedPages,
+          pages,
           sourceUsed: currentSource,
           didFailover: i > 0,
           failoverReason: i > 0 ? `Failed on primary: ${lastError?.message || 'Empty pages'}` : undefined,

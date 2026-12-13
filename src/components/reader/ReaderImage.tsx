@@ -39,6 +39,7 @@ interface ReaderImageProps {
   activeBitmap?: boolean;
   translateEnabled?: boolean;
   translationBubbles?: TranslatedBubble[];
+  translationError?: string;
   onRetryTranslation?: () => void;
   onDoubleTap?: () => void;
   onSingleTap?: (tapX: number, tapY: number) => void;
@@ -124,6 +125,7 @@ export const ReaderImage: React.FC<ReaderImageProps> = ({
   activeBitmap = true,
   translateEnabled = false,
   translationBubbles,
+  translationError,
   onRetryTranslation,
   onSingleTap,
   onRatioMeasured,
@@ -242,7 +244,11 @@ export const ReaderImage: React.FC<ReaderImageProps> = ({
 
     if (scaleMode === 'fit_height') {
       const renderHeight = Math.round(windowHeight * zoom);
-      const renderWidth = imageRatio ? Math.round(renderHeight * imageRatio) : Math.round(frameWidth * zoom);
+      const maxW = Math.round(frameWidth * zoom);
+      const renderWidth = imageRatio ? Math.round(renderHeight * imageRatio) : maxW;
+      if (renderWidth > maxW && imageRatio) {
+        return {width: maxW, height: Math.round(maxW / imageRatio)};
+      }
       return {width: renderWidth, height: renderHeight};
     }
 
@@ -425,7 +431,7 @@ export const ReaderImage: React.FC<ReaderImageProps> = ({
       } else {
         const targetScale = 2.0;
         scale.value = withTiming(targetScale, {duration: 250});
-        const centerX = windowWidth / 2;
+        const centerX = frameWidth / 2;
         const centerY = windowHeight / 2;
         const targetX = Math.max(-maxTransX, Math.min(maxTransX, (centerX - e.x) * 1.5));
         const targetY = Math.max(-maxTransY, Math.min(maxTransY, (centerY - e.y) * 1.5));
@@ -586,6 +592,17 @@ export const ReaderImage: React.FC<ReaderImageProps> = ({
               onRetryBubble={onRetryTranslation}
             />
           )}
+
+          {translateEnabled && translationError && (!translationBubbles || translationBubbles.length === 0) && (
+            <Pressable
+              onPress={() => onRetryTranslation?.()}
+              style={styles.translateErrorPill}>
+              <MaterialCommunityIcons name="translate-off" size={12} color="#FF8A80" />
+              <AppText role="labelSmall" style={{color: '#FFFFFF', fontSize: 10, fontWeight: '700'}}>
+                Translation failed • Tap to retry
+              </AppText>
+            </Pressable>
+          )}
         </Animated.View>
       </GestureDetector>
 
@@ -663,6 +680,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
     zIndex: 5,
+  },
+  translateErrorPill: {
+    position: 'absolute',
+    bottom: 14,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(24, 24, 30, 0.9)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 138, 128, 0.45)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    zIndex: 12,
   },
   retryButton: {
     flexDirection: 'row',
