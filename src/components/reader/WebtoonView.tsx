@@ -74,6 +74,7 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
   scaleMode = 'fit_width',
   zoomScale = 1.0,
   reloadKey = 0,
+  cropWhiteBorders = false,
   translateEnabled = false,
   translationBubbles,
   translationError,
@@ -127,25 +128,38 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
     }
   }, [currentUrl, retryKey, fade, item.imageUrl]);
 
-  const [naturalSize, setNaturalSize] = useState<{width: number; height: number} | undefined>(() => {
-    const cached = measuredNaturalSizeCache.get(item.imageUrl);
-    if (cached) return cached;
-    if (item.width && item.height && item.width > 0 && item.height > 0) {
-      return {width: item.width, height: item.height};
-    }
-    return undefined;
-  });
-
-  const box = useMemo(
-    () => computePageBox(naturalSize, screenWidth, screenHeight, scaleMode, zoomScale),
-    [naturalSize, screenWidth, screenHeight, scaleMode, zoomScale],
+  // Natural size measured on load (from the cache when this page loaded
+  // before). Known dimensions — cached, then provider-supplied — feed the box
+  // below, so a remounted page starts at its true size instead of the 1.45
+  // fallback that made scrolling up shake.
+  const [naturalSize, setNaturalSize] = useState<{width: number; height: number} | null>(() =>
+    measuredNaturalSizeCache.get(item.imageUrl) ?? null,
   );
+  const knownDims =
+    naturalSize ??
+    (item.width && item.height && item.width > 0 && item.height > 0
+      ? {width: item.width, height: item.height}
+      : undefined);
+
+  // The page box for the current fit mode. Width and height always come from
+  // this one computation, so the fit buttons visibly change the layout.
+  const box = useMemo(
+    () => computePageBox(knownDims, screenWidth, screenHeight, scaleMode, zoomScale),
+    [knownDims, screenWidth, screenHeight, scaleMode, zoomScale],
+  );
+
   const [pageHeight, setPageHeight] = useState<number>(box.height);
 
+  // Update height when the box changes (mode/zoom change, or the true size loads),
+  // and notify parent so getItemLayout stays in sync with the new fit mode.
   useEffect(() => {
-    setPageHeight(box.height);
-  }, [box.height]);
+    setPageHeight(prev => (Math.abs(prev - box.height) > 1 ? box.height : prev));
+    if (knownDims) {
+      onPageMeasured?.(index, box.height);
+    }
+  }, [box.height, knownDims, index, onPageMeasured]);
 
+  // Trigger reload if reloadKey changes
   useEffect(() => {
     if (reloadKey > 0) {
       setLoading(true);
@@ -154,6 +168,7 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
     }
   }, [reloadKey]);
 
+  // Resolve headers (e.g. referer, cookies) asynchronously
   useEffect(() => {
     let active = true;
     resolvePageHeaders(currentUrl, item.headers).then(res => {
@@ -235,6 +250,7 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
             width: box.width,
             height: Math.ceil(pageHeight),
             backgroundColor: themeColors.background,
+            overflow: cropWhiteBorders ? 'hidden' : 'visible',
           },
           animatedStyle,
         ]}>
@@ -245,7 +261,10 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
             uri: currentUrl,
             headers: resolvedHeaders,
           }}
-          style={{width: '100%', height: '100%'}}
+          style={[
+            {width: '100%', height: '100%'},
+            cropWhiteBorders && {margin: -4},
+          ]}
           // Full Screen fills the frame edge to edge, so the image must
           // cover-crop; every other mode contains the whole page.
           contentFit={scaleMode === 'full_screen' ? 'cover' : 'contain'}
@@ -632,11 +651,8 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
     }
   }, [currentPageIndex, jumpToPage]);
 
-  // Stay on the SAME page across an orientation change. Rotation resizes
-  // every page (a fit-screen portrait page is much shorter in landscape),
-  // so the old pixel offset lands on a different page — or on a gap while
-  // heights settle, which is the shaking / disappearing image. Re-anchor to
-  // the last reported page, without animation, once the new layout settles.
+  // Stay on the SAME page across an orientation or fit-mode change. Re-anchor to
+  // the last reported page without animation once the new layout settles.
   useEffect(() => {
     const prev = prevDimsRef.current;
     prevDimsRef.current = {width: windowWidth, height: windowHeight};
@@ -649,14 +665,9 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
     docTransX.value = 0;
     savedDocTransX.value = 0;
 
-    // Drop the old orientation's measured heights: a height measured at
-    // the old width is wrong at the new width, and the prefix sum must
-    // fall back to computePageBox (correct for the new window) until the
-    // pages re-measure.
     pageHeights.current = {};
     setMeasuredVersion(v => v + 1);
 
-    // Lock automatic jumps and scroll runaway mid-transition
     isRotatingRef.current = true;
     isJumpingRef.current = true;
     if (jumpTimerRef.current) {
@@ -686,6 +697,48 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
     };
   }, [windowWidth, windowHeight]);
 
+  // Clear stale measured heights when switching chapters so old heights never corrupt getItemLayout.
+  const chapterPagesKey = pages.length > 0 ? `${pages[0]?.imageUrl || ''}:${pages.length}` : 'empty';
+  const prevChapterKeyRef = useRef<string>(chapterPagesKey);
+  useEffect(() => {
+    if (prevChapterKeyRef.current !== chapterPagesKey) {
+      prevChapterKeyRef.current = chapterPagesKey;
+      pageHeights.current = {};
+      didInitialResumeJump.current = false;
+      currentScrollY.current = 0;
+      docScale.value = 1.0;
+      savedDocScale.value = 1.0;
+      docTransX.value = 0;
+      savedDocTransX.value = 0;
+      setMeasuredVersion(v => v + 1);
+    }
+  }, [chapterPagesKey, docScale, savedDocScale, docTransX, savedDocTransX]);
+
+  // Clear measured heights when fit mode or zoomScale changes, then re-anchor to the same page
+  // so Fit Width / Fit Screen transitions keep getItemLayout and the page pill in sync.
+  const prevFitRef = useRef<{scaleMode: ImageScale; zoomScale: number}>({scaleMode, zoomScale});
+  useEffect(() => {
+    const prev = prevFitRef.current;
+    if (prev.scaleMode === scaleMode && Math.abs(prev.zoomScale - zoomScale) < 0.001) {
+      return;
+    }
+    prevFitRef.current = {scaleMode, zoomScale};
+    pageHeights.current = {};
+    if ((zoomScale || 1.0) <= 1.02) {
+      docTransX.value = 0;
+      savedDocTransX.value = 0;
+    }
+    setMeasuredVersion(v => v + 1);
+
+    const targetIndex = lastReportedIndex.current;
+    const t = setTimeout(() => {
+      if (!isUserScrolling.current) {
+        jumpToPageRef.current(targetIndex);
+      }
+    }, 60);
+    return () => clearTimeout(t);
+  }, [scaleMode, zoomScale, docTransX, savedDocTransX]);
+
   // Clear jump timer on unmount
   useEffect(() => {
     return () => {
@@ -701,9 +754,40 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
     };
   }, []);
 
+  const pageOffsetsRef = useRef<number[]>(pageOffsets);
+  pageOffsetsRef.current = pageOffsets;
+
   const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    currentScrollY.current = e.nativeEvent.contentOffset.y;
-  }, []);
+    const y = e.nativeEvent.contentOffset.y;
+    currentScrollY.current = y;
+    if (
+      isJumpingRef.current ||
+      isRotatingRef.current ||
+      activeSliderAnchorRef.current ||
+      pages.length === 0
+    ) {
+      return;
+    }
+    // Offset-based fallback ensures tall Fit Width pages update the page pill even
+    // when FlatList's viewability threshold skips or stalls.
+    const probeY = Math.max(0, y + windowHeight * 0.3);
+    const offsets = pageOffsetsRef.current;
+    let lo = 0;
+    let hi = Math.max(0, pages.length - 1);
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if ((offsets[mid] ?? 0) <= probeY) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (lo !== lastReportedIndex.current) {
+      isInternalPageChange.current = true;
+      lastReportedIndex.current = lo;
+      onPageChangeRef.current(lo);
+    }
+  }, [pages.length, windowHeight]);
 
   const viewabilityConfig = useRef({
     itemVisiblePercentThreshold: 30,
@@ -736,19 +820,21 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
   // 3-Zone Edge Tap Handlers (executed safely on JS thread via Pressable)
   const handleLeftTap = useCallback(() => {
     try {
+      onDismissHUD?.();
       const prevOffset = Math.max(0, currentScrollY.current - windowHeight * 0.8);
       currentScrollY.current = prevOffset;
       listRef.current?.scrollToOffset({offset: prevOffset, animated: true});
     } catch {}
-  }, [windowHeight]);
+  }, [windowHeight, onDismissHUD]);
 
   const handleRightTap = useCallback(() => {
     try {
+      onDismissHUD?.();
       const nextOffset = currentScrollY.current + windowHeight * 0.8;
       currentScrollY.current = nextOffset;
       listRef.current?.scrollToOffset({offset: nextOffset, animated: true});
     } catch {}
-  }, [windowHeight]);
+  }, [windowHeight, onDismissHUD]);
 
   const renderItem = useCallback(
     ({item, index}: {item: ReaderPageItem; index: number}) => {
@@ -839,7 +925,8 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
       savedDocTransX.value = docTransX.value;
     })
     .onUpdate(e => {
-      const maxPanX = Math.max(0, (windowWidth * (docScale.value - 1)) / 2);
+      const effectiveScale = Math.max(docScale.value, zoomScale || 1.0);
+      const maxPanX = Math.max(0, (windowWidth * (effectiveScale - 1)) / 2);
       if (maxPanX > 0) {
         const nextX = savedDocTransX.value + e.translationX;
         if (nextX < -maxPanX) {
@@ -852,7 +939,8 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
       }
     })
     .onEnd(() => {
-      const maxPanX = Math.max(0, (windowWidth * (docScale.value - 1)) / 2);
+      const effectiveScale = Math.max(docScale.value, zoomScale || 1.0);
+      const maxPanX = Math.max(0, (windowWidth * (effectiveScale - 1)) / 2);
       const boundedX = Math.max(-maxPanX, Math.min(maxPanX, docTransX.value));
       docTransX.value = withTiming(boundedX, {duration: 150});
       savedDocTransX.value = boundedX;
@@ -904,10 +992,12 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
     ],
   }));
 
+  const zoomedListWidth = Math.round(windowWidth * Math.max(1, zoomScale || 1.0));
+
   return (
     <View style={[styles.container, {backgroundColor: themeColors.background}]}>
       <GestureDetector gesture={continuousGestures}>
-        <Animated.View style={[{flex: 1, overflow: 'hidden'}, docAnimatedStyle]}>
+        <Animated.View style={[{flex: 1, width: zoomedListWidth, alignSelf: 'center', overflow: 'hidden'}, docAnimatedStyle]}>
           <FlatList
             ref={listRef}
             data={pages}
@@ -933,14 +1023,25 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
                   nextChapterTitle={nextChapterTitle}
                   onNextChapter={onNextChapter}
                   theme={theme}
+                  isPaged={false}
                 />
               ) : null
             }
+            onEndReachedThreshold={0.05}
+            onEndReached={() => {
+              if (onReachEnd) {
+                onReachEnd();
+              }
+            }}
+            style={{backgroundColor: themeColors.background}}
+            contentContainerStyle={{backgroundColor: themeColors.background}}
             onScroll={handleScroll}
-            onEndReached={onReachEnd}
-            onEndReachedThreshold={0.2}
             onScrollBeginDrag={() => {
               if (isRotatingRef.current) return;
+              if (jumpTimerRef.current) {
+                clearTimeout(jumpTimerRef.current);
+                jumpTimerRef.current = null;
+              }
               if (activeSliderAnchorRef.current?.timer) {
                 clearTimeout(activeSliderAnchorRef.current.timer);
               }
