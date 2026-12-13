@@ -8,13 +8,24 @@ import {resolvePageHeaders} from '../../components/reader/usePagePreloader';
 import type {ChapterLink, EpisodeLink, PageImage} from '../providers/types';
 import type {ConsolidatedChapterLink} from '../aggregator/seriesRoomEngine';
 
+const MANIFEST_TTL_MS = 30 * 60 * 1000;
+
 class InstantChapterLauncher {
   private inFlight = new Map<string, Promise<PageImage[]>>();
-  private memoryManifests = new Map<string, PageImage[]>();
+  private memoryManifests = new Map<string, {timestamp: number; pages: PageImage[]}>();
   private preloadedUrls = new Set<string>();
 
   private getManifestKey(chapterLink: string, providerValue: string): string {
     return `chapter_pages_manifest:${providerValue}:${chapterLink}`;
+  }
+
+  invalidateChapter(chapterLink: string, providerValue?: string): void {
+    if (!chapterLink) return;
+    const memKey = providerValue ? `${providerValue}:${chapterLink}` : chapterLink;
+    this.memoryManifests.delete(memKey);
+    if (providerValue) {
+      cacheStorage.delete(this.getManifestKey(chapterLink, providerValue));
+    }
   }
 
   /**
@@ -22,9 +33,14 @@ class InstantChapterLauncher {
    */
   getCachedPages(chapterLink: string, providerValue?: string): PageImage[] | null {
     if (!chapterLink) return null;
+    const now = Date.now();
     const memKey = providerValue ? `${providerValue}:${chapterLink}` : chapterLink;
-    if (this.memoryManifests.has(memKey)) {
-      return this.memoryManifests.get(memKey)!;
+    const memEntry = this.memoryManifests.get(memKey);
+    if (memEntry) {
+      if (now - memEntry.timestamp < MANIFEST_TTL_MS) {
+        return memEntry.pages;
+      }
+      this.memoryManifests.delete(memKey);
     }
 
     if (providerValue) {
@@ -33,8 +49,20 @@ class InstantChapterLauncher {
         try {
           const parsed = JSON.parse(stored);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            this.memoryManifests.set(memKey, parsed);
+            // Legacy un-timestamped entry: treat as valid once, or refresh lazily
+            this.memoryManifests.set(memKey, {timestamp: now, pages: parsed});
             return parsed;
+          }
+          if (
+            parsed &&
+            typeof parsed === 'object' &&
+            Array.isArray(parsed.pages) &&
+            parsed.pages.length > 0 &&
+            typeof parsed.timestamp === 'number' &&
+            now - parsed.timestamp < MANIFEST_TTL_MS
+          ) {
+            this.memoryManifests.set(memKey, parsed);
+            return parsed.pages;
           }
         } catch {}
       }
@@ -121,26 +149,37 @@ class InstantChapterLauncher {
 
         if (Array.isArray(results) && results.length > 0) {
           // Normalize and rewrite URLs through autoDomainResolver
-          const normalized: PageImage[] = results.map((item: any, idx: number) => {
-            const rawUrl = item.imageUrl || item.link || item.url || '';
-            const imgUrl = cleanHighResImageUrl(autoDomainResolver.rewriteUrlWithResolvedDomain(rawUrl));
-            return {
-              index: typeof item.index === 'number' ? item.index : idx,
-              imageUrl: imgUrl,
-              width: item.width,
-              height: item.height,
-              headers: item.headers,
-            };
-          });
+          const normalized: PageImage[] = results
+            .map((item: any, idx: number): PageImage | null => {
+              const rawUrl =
+                typeof item === 'string'
+                  ? item
+                  : item?.imageUrl || item?.link || item?.url || '';
+              const imgUrl = cleanHighResImageUrl(
+                autoDomainResolver.rewriteUrlWithResolvedDomain(rawUrl),
+              );
+              if (!imgUrl) return null;
+              return {
+                index: typeof item?.index === 'number' ? item.index : idx,
+                imageUrl: imgUrl,
+                width: item?.width,
+                height: item?.height,
+                headers: item?.headers,
+              };
+            })
+            .filter((p): p is PageImage => p !== null);
 
-          this.memoryManifests.set(dedupeKey, normalized);
-          cacheStorage.setString(
-            this.getManifestKey(chapterLink, providerValue),
-            JSON.stringify(normalized),
-          );
+          if (normalized.length > 0) {
+            const envelope = {timestamp: Date.now(), pages: normalized};
+            this.memoryManifests.set(dedupeKey, envelope);
+            cacheStorage.setString(
+              this.getManifestKey(chapterLink, providerValue),
+              JSON.stringify(envelope),
+            );
 
-          // Preload Page 1 and Page 2 into memory/disk
-          this.preloadPageImages(normalized);
+            // Preload Page 1 and Page 2 into memory/disk
+            this.preloadPageImages(normalized);
+          }
 
           return normalized;
         }
