@@ -130,6 +130,7 @@ allprojects {
       'RemoteDeliveryPackage()',
       'DlnaPackage()',
       'VideoIntentPackage()',
+      'VegaMangaOcrPackage()',
     ];
 
     for (const pkg of packagesToAdd) {
@@ -239,6 +240,15 @@ allprojects {
         /dependencies\s*\{/,
         match =>
           `${match}\n    implementation 'org.libtorrent4j:libtorrent4j:2.1.0-39'\n    implementation 'org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-39'\n`,
+      );
+    }
+
+    // On-device ML Kit OCR models must survive expo prebuild --clean.
+    if (!contents.includes('com.google.mlkit:text-recognition:')) {
+      contents = contents.replace(
+        /dependencies\s*\{/,
+        match =>
+          `${match}\n    implementation 'com.google.mlkit:text-recognition:16.0.1'\n    implementation 'com.google.mlkit:text-recognition-japanese:16.0.1'\n    implementation 'com.google.mlkit:text-recognition-korean:16.0.1'\n    implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'\n`,
       );
     }
 

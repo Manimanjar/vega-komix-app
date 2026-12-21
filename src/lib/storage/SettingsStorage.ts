@@ -132,6 +132,8 @@ export enum SettingsKeys {
   TRANSLATION_SOURCE_LANG = 'translationSourceLang',
   TRANSLATION_TARGET_LANG = 'translationTargetLang',
   TRANSLATION_ENGINE = 'translationEngine',
+  CLOUD_OCR_FALLBACK_ENABLED = 'cloudOcrFallbackEnabled',
+  OCR_SPACE_API_KEY = 'ocrSpaceApiKey',
   CUSTOM_LLM_URL = 'customLlmUrl',
   CUSTOM_LLM_API_KEY = 'customLlmApiKey',
   TRANSLATION_BUBBLE_STYLE = 'translationBubbleStyle',
@@ -1141,6 +1143,26 @@ export class SettingsStorage {
 
   setTranslationEngine(engine: 'mlKitAuto' | 'ocrSpaceAuto' | 'customLlm'): void {
     mainStorage.setString(SettingsKeys.TRANSLATION_ENGINE, engine);
+  }
+
+  /**
+   * Cloud OCR fallback is enabled by default to preserve the existing
+   * behaviour, but users can turn it off for strict on-device privacy.
+   */
+  isCloudOcrFallbackEnabled(): boolean {
+    return mainStorage.getBool(SettingsKeys.CLOUD_OCR_FALLBACK_ENABLED, true);
+  }
+
+  setCloudOcrFallbackEnabled(enabled: boolean): void {
+    mainStorage.setBool(SettingsKeys.CLOUD_OCR_FALLBACK_ENABLED, enabled);
+  }
+
+  getOcrSpaceApiKey(): string {
+    return mainStorage.getString(SettingsKeys.OCR_SPACE_API_KEY) || '';
+  }
+
+  setOcrSpaceApiKey(key: string): void {
+    mainStorage.setString(SettingsKeys.OCR_SPACE_API_KEY, key);
   }
 
   getCustomLlmUrl(): string {

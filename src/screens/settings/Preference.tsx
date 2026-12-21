@@ -9,7 +9,6 @@ import {
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import {useFocusEffect} from '@react-navigation/native';
 import Constants from 'expo-constants';
-import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
 import ExternalAppPreference from './components/ExternalAppPreference';
 import DownloadLocationPreference from './components/DownloadLocationPreference';
 import DownloadConcurrencyPreference from './components/DownloadConcurrencyPreference';
@@ -43,6 +42,28 @@ const SOURCE_LANG_OPTIONS = [
   {key: 'fr', label: 'French (Français)'},
   {key: 'de', label: 'German (Deutsch)'},
   {key: 'ru', label: 'Russian (Русский)'},
+] as const;
+
+const TARGET_LANG_OPTIONS = [
+  {key: 'en', label: 'English'},
+  {key: 'es', label: 'Spanish (Español)'},
+  {key: 'fr', label: 'French (Français)'},
+  {key: 'de', label: 'German (Deutsch)'},
+  {key: 'pt', label: 'Portuguese (Português)'},
+  {key: 'it', label: 'Italian (Italiano)'},
+  {key: 'id', label: 'Indonesian (Bahasa Indonesia)'},
+  {key: 'nl', label: 'Dutch (Nederlands)'},
+  {key: 'tr', label: 'Turkish (Türkçe)'},
+  {key: 'vi', label: 'Vietnamese (Tiếng Việt)'},
+  {key: 'tl', label: 'Filipino'},
+  {key: 'ru', label: 'Russian (Русский)'},
+  {key: 'ja', label: 'Japanese (日本語)'},
+  {key: 'ko', label: 'Korean (한국어)'},
+  {key: 'zh-CN', label: 'Chinese Simplified (简体中文)'},
+  {key: 'zh-TW', label: 'Chinese Traditional (繁體中文)'},
+  {key: 'ar', label: 'Arabic (العربية)'},
+  {key: 'hi', label: 'Hindi (हिन्दी)'},
+  {key: 'th', label: 'Thai (ไทย)'},
 ] as const;
 
 const ENGINE_OPTIONS = [
@@ -121,6 +142,9 @@ const Preferences = ({navigation}: any) => {
   const [sourceLang, setSourceLang] = useState(() =>
     settingsStorage.getTranslationSourceLang(),
   );
+  const [targetLang, setTargetLang] = useState(() =>
+    settingsStorage.getTranslationTargetLang(),
+  );
   const [engine, setEngine] = useState<'mlKitAuto' | 'ocrSpaceAuto' | 'customLlm'>(() =>
     settingsStorage.getTranslationEngine(),
   );
@@ -130,6 +154,13 @@ const Preferences = ({navigation}: any) => {
   const [customLlmKey, setCustomLlmKey] = useState(() =>
     settingsStorage.getCustomLlmApiKey(),
   );
+  const [cloudOcrEnabled, setCloudOcrEnabled] = useState(() =>
+    settingsStorage.isCloudOcrFallbackEnabled(),
+  );
+  const [ocrSpaceKey, setOcrSpaceKey] = useState(() =>
+    settingsStorage.getOcrSpaceApiKey(),
+  );
+  const [isOcrKeyFocused, setIsOcrKeyFocused] = useState(false);
   const [bubbleStyle, setBubbleStyle] = useState<'autoMatch' | 'whiteBubble' | 'darkBox'>(() =>
     settingsStorage.getTranslationBubbleStyle(),
   );
@@ -365,6 +396,25 @@ const Preferences = ({navigation}: any) => {
 
           <View style={{paddingHorizontal: 16, paddingVertical: 12}}>
             <AppText role="bodyMedium" style={{color: colors.onSurface, marginBottom: 8}}>
+              Target Language
+            </AppText>
+            <DropdownField
+              options={TARGET_LANG_OPTIONS}
+              value={
+                TARGET_LANG_OPTIONS.find(o => o.key === targetLang) ||
+                TARGET_LANG_OPTIONS[0]
+              }
+              getKey={o => o.key}
+              getLabel={o => o.label}
+              onChange={o => {
+                setTargetLang(o.key);
+                settingsStorage.setTranslationTargetLang(o.key);
+              }}
+            />
+          </View>
+
+          <View style={{paddingHorizontal: 16, paddingVertical: 12}}>
+            <AppText role="bodyMedium" style={{color: colors.onSurface, marginBottom: 8}}>
               Translation Engine
             </AppText>
             <DropdownField
@@ -378,6 +428,49 @@ const Preferences = ({navigation}: any) => {
               }}
             />
           </View>
+
+          {engine !== 'customLlm' && (
+            <View style={{paddingHorizontal: 16, paddingVertical: 8}}>
+              <SettingsSwitchRow
+                title="Cloud OCR.space Fallback"
+                description="Uploads the page image to api.ocr.space when on-device ML Kit finds no text or fails. Needs your own OCR.space API key."
+                value={cloudOcrEnabled}
+                onValueChange={next => {
+                  setCloudOcrEnabled(next);
+                  settingsStorage.setCloudOcrFallbackEnabled(next);
+                }}
+              />
+              <AppText
+                role="labelSmall"
+                style={{color: colors.onSurfaceVariant, marginTop: 4, marginBottom: 6}}>
+                Privacy: Cloud OCR sends page images to a third-party service (OCR.space). Only use it if you have the right to upload the content. On-device ML Kit keeps everything private.
+              </AppText>
+              <TextInput
+                value={ocrSpaceKey}
+                onChangeText={text => {
+                  setOcrSpaceKey(text);
+                  settingsStorage.setOcrSpaceApiKey(text.trim());
+                }}
+                onFocus={() => setIsOcrKeyFocused(true)}
+                onBlur={() => setIsOcrKeyFocused(false)}
+                placeholder="Your OCR.space API key (required for cloud OCR)"
+                placeholderTextColor={colors.onSurfaceVariant}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={{
+                  backgroundColor: colors.surfaceContainerHigh,
+                  borderRadius: 12,
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  fontSize: 13,
+                  color: colors.onSurface,
+                  borderWidth: isOcrKeyFocused ? 2 : 1,
+                  borderColor: isOcrKeyFocused ? colors.primary : colors.outlineVariant,
+                }}
+              />
+            </View>
+          )}
 
           {engine === 'customLlm' && (
             <View style={{paddingHorizontal: 16, paddingVertical: 8}}>

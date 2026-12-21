@@ -1,15 +1,13 @@
 import {useEffect, useState} from 'react';
-import {
-  getCachedProcessedTitle,
-  needsTitleTranslation,
-  processAndTranslateTitle,
-} from './titleTranslator';
+import {mangaTranslatorEngine} from './mangaTranslatorEngine';
+import {needsTitleTranslationText} from './textLanguage';
 
 /**
- * Smart title translation hook:
+ * Smart title translation hook powered by the same cached, deduplicated title
+ * pipeline as the rest of the app:
  * - Natural English / Western comic titles are left untouched.
- * - Japanese, CJK, Romaji, and foreign titles are translated to English
- *   via Google Translate with persistent caching (preserving all brackets).
+ * - Japanese, CJK, Romaji, and foreign titles are translated to the configured
+ *   target language with persistent caching (preserving all brackets).
  */
 export function useTranslatedTitle(title: string | undefined | null): {
   translated: string;
@@ -18,12 +16,12 @@ export function useTranslatedTitle(title: string | undefined | null): {
   needsTranslation: boolean;
 } {
   const original = (title ?? '').trim();
-  const requiresTranslation = needsTitleTranslation(original);
+  const requiresTranslation = needsTitleTranslationText(original);
 
   const [translated, setTranslated] = useState<string>(() => {
     if (!original) return '';
-    const cached = getCachedProcessedTitle(original);
-    if (cached) return cached.translatedTitle;
+    const cached = mangaTranslatorEngine.getCachedTitleTranslation(original);
+    if (cached) return cached.translated;
     return original;
   });
 
@@ -33,9 +31,9 @@ export function useTranslatedTitle(title: string | undefined | null): {
       return;
     }
 
-    const cached = getCachedProcessedTitle(original);
+    const cached = mangaTranslatorEngine.getCachedTitleTranslation(original);
     if (cached) {
-      setTranslated(cached.translatedTitle);
+      setTranslated(cached.translated || original);
       return;
     }
 
@@ -46,10 +44,11 @@ export function useTranslatedTitle(title: string | undefined | null): {
 
     let cancelled = false;
     const controller = new AbortController();
-    processAndTranslateTitle(original, controller.signal)
+    mangaTranslatorEngine
+      .translateTitle(original, controller.signal)
       .then(result => {
         if (!cancelled) {
-          setTranslated(result.translatedTitle);
+          setTranslated(result.translated || original);
         }
       })
       .catch(() => {});

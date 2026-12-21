@@ -37,10 +37,14 @@ module.exports = function withProguardRules(config) {
         let content = fs.readFileSync(proguardRulesFile, 'utf8');
         if (!content.includes('org.libtorrent4j')) {
           content += RULES;
-          // Add the current package name to proguard rules
-          if (packageName !== 'com.vega') {
-            content += `-keep class ${packageName}.** { *; }\n`;
-          }
+        }
+        // Always keep the active package variant's native modules, including
+        // variant builds (e.g. vega.komix.app) and clean prebuilds.
+        if (
+          packageName !== 'com.vega' &&
+          !content.includes(`-keep class ${packageName}.**`)
+        ) {
+          content += `-keep class ${packageName}.** { *; }\n`;
         }
         if (!content.includes('-dontwarn org.webrtc.Dav1dDecoder$Natives')) {
           content += WEBRTC_RULES;

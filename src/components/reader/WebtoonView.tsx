@@ -81,9 +81,7 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
   onRetryTranslation,
   onPageMeasured,
   onPageLoaded,
-  onToggleHUD,
   highQualityRendering = true,
-  onZoomChange,
 }) => {
   const [currentUrl, setCurrentUrl] = useState<string>(() =>
     cleanHighResImageUrl(autoDomainResolver.rewriteUrlWithResolvedDomain(item.imageUrl)),
@@ -290,18 +288,39 @@ export const AutoHeightComicPage = React.memo<AutoHeightComicPageProps>(({
             renderedWidth={box.width}
             renderedHeight={Math.ceil(pageHeight)}
             visible={true}
+            contentFit={scaleMode === 'full_screen' ? 'cover' : 'contain'}
+            imageAspectRatio={
+              naturalSize && naturalSize.width > 0 && naturalSize.height > 0
+                ? naturalSize.width / naturalSize.height
+                : item.width && item.height
+                  ? item.width / item.height
+                  : undefined
+            }
+            imageInset={cropWhiteBorders ? 4 : 0}
           />
         )}
 
         {/* Translation Error Retry Pill */}
         {translateEnabled && translationError && (!translationBubbles || translationBubbles.length === 0) && (
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Translation failed. Tap to retry."
             onPress={() => onRetryTranslation?.(index)}
-            style={styles.translateErrorPill}>
-            <MaterialCommunityIcons name="translate-off" size={12} color="#FF8A80" />
-            <AppText role="labelSmall" style={{color: '#FFFFFF', fontSize: 10, fontWeight: '700'}}>
-              Translation failed • Tap to retry
-            </AppText>
+            style={[styles.translateErrorPill, {maxWidth: 300}]}>
+            <MaterialCommunityIcons name="translate-off" size={14} color="#FF8A80" />
+            <View style={{flex: 1}}>
+              <AppText role="labelSmall" style={{color: '#FFFFFF', fontSize: 10, fontWeight: '700'}}>
+                Translation failed
+              </AppText>
+              <AppText numberOfLines={2} style={{color: '#D4D4D8', fontSize: 9, lineHeight: 12}}>
+                {translationError}
+              </AppText>
+            </View>
+            <View style={styles.translateRetryChip}>
+              <AppText role="labelSmall" style={{color: '#FFD600', fontSize: 10, fontWeight: '800'}}>
+                Retry
+              </AppText>
+            </View>
           </Pressable>
         )}
       </Animated.View>
@@ -775,7 +794,7 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
     let lo = 0;
     let hi = Math.max(0, pages.length - 1);
     while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
+      const mid = Math.floor((lo + hi + 1) / 2);
       if ((offsets[mid] ?? 0) <= probeY) {
         lo = mid;
       } else {
@@ -1163,5 +1182,14 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
     borderRadius: 14,
     zIndex: 8,
+  },  translateRetryChip: {
+    marginLeft: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255, 214, 0, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 214, 0, 0.35)',
   },
+
 });

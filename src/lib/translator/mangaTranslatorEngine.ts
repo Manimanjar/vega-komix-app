@@ -7,6 +7,40 @@ import {MMKV} from '../Mmkv';
 import {autoDomainResolver} from '../network/autoDomainResolver';
 import {resolvePageHeaders} from '../../components/reader/usePagePreloader';
 import {settingsStorage} from '../storage';
+import {
+  TranslatorCustomConfig,
+  withTimeout,
+  fetchJsonWithTimeout,
+  translateSingleGtx,
+  translateSingleClients5,
+  translateSingleMyMemory,
+  translateViaCustomEndpoint,
+} from './translationProviders';
+import {
+  analyzeText,
+  isLikelyRomaji,
+  shouldTranslateText,
+  toGoogleLangCode,
+  toOcrSpaceLangCode,
+} from './textLanguage';
+import {
+  buildPageCacheKey,
+  buildTitleCacheKey,
+  clearAllTranslationCacheEntries,
+  hashString,
+  readPageCache,
+  readTitleCache,
+  removePageCache,
+  writePageCache,
+  writeTitleCacheAndEvict,
+} from './translationCache';
+import {
+  applyRomajiCandidate,
+  buildRomajiInputToolsUrl,
+  getRomajiWords,
+} from './romajiSupport';
+
+export type BubbleFontWeight = 'regular' | 'bold' | 'black';
 
 export interface BoundingBoxRatio {
   xRatio: number; // 0.0 to 1.0
@@ -22,6 +56,7 @@ export interface RawLineBlock {
   fontRatio?: number;
   bgColor?: string;
   textColor?: string;
+  fontWeight?: BubbleFontWeight;
 }
 
 export interface TranslatedBubble {
@@ -33,11 +68,14 @@ export interface TranslatedBubble {
   fontRatio?: number;
   bgColor?: string;
   textColor?: string;
+  fontWeight?: BubbleFontWeight;
 }
 
 export interface PageTranslationResult {
   chapterId: string;
   pageIndex: number;
+  /** Image URL used for OCR; keeps mirrors/reloads from sharing stale boxes. */
+  imageUrl?: string;
   bubbles: TranslatedBubble[];
   timestamp: number;
   status: 'cached' | 'translated' | 'empty' | 'error';
@@ -46,6 +84,8 @@ export interface PageTranslationResult {
   fallbackNotice?: string;
   elapsedMs?: number;
   errorMessage?: string;
+  sourceLang?: string;
+  targetLang?: string;
 }
 
 export type TranslationStatus = 'idle' | 'translating' | 'translated' | 'error';
@@ -61,28 +101,27 @@ export interface TranslationEngineState {
   lastElapsedMs?: number;
 }
 
-export interface TranslatorCustomConfig {
-  customEndpoint?: string;
-  customApiKey?: string;
-  customModel?: string;
+const TRANSLATOR_CONFIG_KEY = 'vega-komix-custom-translator-config';
+const MAX_CONCURRENT_TITLE_TRANSLATIONS = 3;
+const MLKIT_OCR_TIMEOUT_MS = 9000;
+const OCR_SPACE_COMPRESS_MAX_BYTES = 700000;
+const ROMAJI_CACHE_LIMIT = 600;
+const INTERACTION_DELAY_CAP_MS = 60;
+const TRANSLATION_BATCH_SIZE = 8;
+const TRANSLATION_BATCH_MAX_CHARS = 1200;
+const TRANSLATION_CONCURRENCY = 4;
+
+function parseFontWeight(value: unknown): BubbleFontWeight | undefined {
+  if (value === 'regular' || value === 'bold' || value === 'black') return value;
+  return undefined;
 }
 
-// Built-in rotating OCR.space public key pool
-const OCR_SPACE_KEYS = [
-  'K88876435688957',
-  'K87899142388957',
-  'helloworld',
-  'K86375628888957',
-  'K82362548888957',
-  'K85869389888957',
-  'K8922849888957',
-];
-
-const TRANSLATOR_CONFIG_KEY = 'vega-komix-custom-translator-config';
-const TRANSLATION_CACHE_PREFIX = 'translation_cache_v3_';
-const TITLE_CACHE_PREFIX = 'translation_title_';
-const MAX_TITLE_CACHE_ENTRIES = 500;
-const MAX_CONCURRENT_TITLE_TRANSLATIONS = 3;
+function normalizeWeight(weights: BubbleFontWeight[]): BubbleFontWeight | undefined {
+  if (weights.length === 0) return undefined;
+  if (weights.includes('black')) return 'black';
+  if (weights.includes('bold')) return 'bold';
+  return 'regular';
+}
 
 export interface TitleTranslationResult {
   original: string;
@@ -91,13 +130,34 @@ export interface TitleTranslationResult {
   timestamp: number;
 }
 
+type TranslationEngineUsed = 'googleGtx' | 'lingva' | 'pollinations' | 'customLlm';
+
+interface TranslationOutItem {
+  text: string;
+  detectedLang?: string;
+  isRomaji?: boolean;
+  engineUsed?: TranslationEngineUsed;
+  failed?: boolean;
+}
+
+interface PreparedTranslationItem {
+  index: number;
+  original: string;
+  apiText: string;
+  sl: string;
+  isRomaji: boolean;
+  /** Nearby dialogue used as context only; output order stays per-item. */
+  contextBefore: string[];
+  contextAfter: string[];
+}
+
 class MangaTranslatorEngine {
   private activeControllers = new Map<string, AbortController>();
   private activeJobs = new Map<string, Promise<PageTranslationResult>>();
   private titleJobs = new Map<string, Promise<TitleTranslationResult>>();
   private activeTitleTranslations = 0;
   private titleQueue: Array<() => void> = [];
-  private keyIndex = 0;
+  private romajiCache = new Map<string, string>();
   private statusListeners = new Set<(status: TranslationStatus, pageIndex?: number) => void>();
   private engineStateListeners = new Set<(state: TranslationEngineState) => void>();
   private currentStatus: TranslationStatus = 'idle';
@@ -107,12 +167,12 @@ class MangaTranslatorEngine {
   };
 
   /**
-   * Get next rotating OCR.space API key
+   * OCR.space is a third-party service and requires a user-supplied API key.
+   * No public/shared keys are bundled with the app.
    */
-  private getNextOcrKey(): string {
-    const key = OCR_SPACE_KEYS[this.keyIndex % OCR_SPACE_KEYS.length];
-    this.keyIndex++;
-    return key;
+  private getOcrApiKey(): string | null {
+    const key = (settingsStorage.getOcrSpaceApiKey() || '').trim();
+    return key || null;
   }
 
   /**
@@ -167,23 +227,26 @@ class MangaTranslatorEngine {
   /**
    * Build persistent cache key for a page
    */
-  private getCacheKey(chapterId: string, pageIndex: number): string {
-    const cleanId = encodeURIComponent(chapterId || 'unknown');
-    return `${TRANSLATION_CACHE_PREFIX}${cleanId}_${pageIndex}`;
-  }
-
   /**
    * Retrieve cached translation from MMKV (0ms instant return)
    */
-  public getCachedPageTranslation(chapterId: string, pageIndex: number): PageTranslationResult | null {
-    try {
-      const key = this.getCacheKey(chapterId, pageIndex);
-      const cached = MMKV.getString(key);
-      if (cached) {
-        const parsed = JSON.parse(cached) as PageTranslationResult;
-        return parsed;
-      }
-    } catch {}
+  public getCachedPageTranslation(
+    chapterId: string,
+    pageIndex: number,
+    imageUrl?: string,
+  ): PageTranslationResult | null {
+    const key = buildPageCacheKey(chapterId, pageIndex, imageUrl);
+    const parsed = readPageCache<PageTranslationResult>(key);
+    if (parsed) {
+      // Never serve a cached page produced for a different target/source
+      // configuration; legacy entries without metadata remain readable.
+      const currentTarget = toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en');
+      const currentSource = settingsStorage.getTranslationSourceLang() || 'auto';
+      if (parsed.targetLang && parsed.targetLang !== currentTarget) return null;
+      if (parsed.sourceLang && parsed.sourceLang !== currentSource) return null;
+      if (imageUrl && parsed.imageUrl && parsed.imageUrl !== imageUrl) return null;
+      return parsed;
+    }
     return null;
   }
 
@@ -191,37 +254,31 @@ class MangaTranslatorEngine {
    * Save page translation into MMKV
    */
   public savePageTranslation(result: PageTranslationResult): void {
-    try {
-      const key = this.getCacheKey(result.chapterId, result.pageIndex);
-      MMKV.setString(key, JSON.stringify(result));
-    } catch {}
+    const key = buildPageCacheKey(result.chapterId, result.pageIndex, result.imageUrl);
+    const enriched: PageTranslationResult = {
+      ...result,
+      targetLang: result.targetLang || toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en'),
+      sourceLang: result.sourceLang || settingsStorage.getTranslationSourceLang() || 'auto',
+    };
+    writePageCache(key, enriched);
   }
 
   /**
    * Clear cached translation for a specific page
    */
-  public clearPageTranslation(chapterId: string, pageIndex: number): void {
-    try {
-      const key = this.getCacheKey(chapterId, pageIndex);
-      MMKV.removeItem(key);
-    } catch {}
+  public clearPageTranslation(
+    chapterId: string,
+    pageIndex: number,
+    imageUrl?: string,
+  ): void {
+    removePageCache(buildPageCacheKey(chapterId, pageIndex, imageUrl));
   }
 
   /**
    * Wipe all cached translations from MMKV storage
    */
   public async clearAllTranslationCache(): Promise<number> {
-    let clearedCount = 0;
-    try {
-      const allKeys: string[] = (await (MMKV as any).indexer?.getKeys()) || [];
-      for (const key of allKeys) {
-        if (key && key.startsWith(TRANSLATION_CACHE_PREFIX)) {
-          MMKV.removeItem(key);
-          clearedCount++;
-        }
-      }
-    } catch {}
-    return clearedCount;
+    return clearAllTranslationCacheEntries();
   }
 
   /**
@@ -310,21 +367,21 @@ class MangaTranslatorEngine {
 
   /**
    * Title translation: plain-text titles through the same zero-key
-   * uncensored pipeline as page bubbles (custom endpoint -> Pollinations AI
-   * -> Google GTX / Lingva). The AI branch is required, not optional:
-   * romaji titles (English letters, non-English meaning) come back
-   * unchanged from GTX, but the AI branch translates them by meaning.
-   * Results are cached by title string, in-flight duplicates share one
-   * request, and at most 3 title translations run at once so a screen of
-   * cards cannot fire one request per card.
+   * pipeline as page bubbles (romaji conversion + Google GTX -> clients5
+   * mirror -> MyMemory; optional custom LLM endpoint). Results are cached by
+   * title string + target language, in-flight duplicates share one request,
+   * and at most 3 title translations run at once so a screen of cards cannot
+   * fire one request per card.
    */
   public getCachedTitleTranslation(text: string): TitleTranslationResult | null {
     const key = this.getTitleCacheKey(text);
     if (!key) return null;
-    try {
-      const cached = MMKV.getString(key);
-      if (cached) return JSON.parse(cached) as TitleTranslationResult;
-    } catch {}
+    const parsed = readTitleCache<TitleTranslationResult>(key);
+    if (parsed) {
+      // Never serve an error/aborted result from cache.
+      if (parsed.status !== 'error') return parsed;
+      removePageCache(key);
+    }
     return null;
   }
 
@@ -340,20 +397,22 @@ class MangaTranslatorEngine {
     if (cached) {
       return {...cached, status: 'cached'};
     }
-    const existing = this.titleJobs.get(original);
+    const jobKey = this.getTitleCacheKey(original) || original;
+    const existing = this.titleJobs.get(jobKey);
     if (existing) return existing;
 
-    const job = this.runTitleTranslation(original, signal);
-    this.titleJobs.set(original, job);
+    const job = this.runTitleTranslation(original, jobKey, signal);
+    this.titleJobs.set(jobKey, job);
     try {
       return await job;
     } finally {
-      this.titleJobs.delete(original);
+      this.titleJobs.delete(jobKey);
     }
   }
 
   private async runTitleTranslation(
     original: string,
+    jobKey: string,
     signal?: AbortSignal,
   ): Promise<TitleTranslationResult> {
     try {
@@ -368,11 +427,19 @@ class MangaTranslatorEngine {
           signal,
         );
         // An aborted job must not be cached as "unchanged": the fallback
-        // returns the input text on abort, which looks identical.
-        if (signal?.aborted) {
+        // returns the input text on abort, which looks identical. Likewise a
+        // failed network item must never poison the title cache as unchanged.
+        const first: any = results?.[0];
+        if (signal?.aborted || (first && typeof first === 'object' && first.failed)) {
           return {original, translated: original, status: 'error', timestamp: Date.now()};
         }
-        const translated = (results?.[0]?.text || '').trim() || original;
+        const rawTranslated =
+          typeof first === 'string'
+            ? first
+            : typeof first?.text === 'string'
+              ? first.text
+              : '';
+        const translated = rawTranslated.trim() || original;
         const changed = translated.toLowerCase() !== original.toLowerCase();
         const result: TitleTranslationResult = {
           original,
@@ -380,7 +447,11 @@ class MangaTranslatorEngine {
           status: changed ? 'translated' : 'unchanged',
           timestamp: Date.now(),
         };
-        this.saveTitleTranslation(result);
+        // Only persist if the language configuration is still the one this
+        // job was started for; otherwise the cache entry would be mislabeled.
+        if (this.getTitleCacheKey(original) === jobKey) {
+          this.saveTitleTranslation(result);
+        }
         return result;
       } finally {
         this.activeTitleTranslations--;
@@ -414,37 +485,15 @@ class MangaTranslatorEngine {
   private getTitleCacheKey(text: string): string | null {
     const clean = (text || '').trim();
     if (!clean) return null;
-    return `${TITLE_CACHE_PREFIX}${encodeURIComponent(clean)}`;
+    const target = toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en');
+    const source = settingsStorage.getTranslationSourceLang() || 'auto';
+    return buildTitleCacheKey(clean, target, source);
   }
 
   private saveTitleTranslation(result: TitleTranslationResult): void {
     const key = this.getTitleCacheKey(result.original);
     if (!key) return;
-    try {
-      MMKV.setString(key, JSON.stringify(result));
-      this.evictOldTitleTranslations();
-    } catch {}
-  }
-
-  private evictOldTitleTranslations(): void {
-    try {
-      const allKeys: string[] = (MMKV as any).indexer?.getKeys() || [];
-      const titleKeys = allKeys.filter(k => k && k.startsWith(TITLE_CACHE_PREFIX));
-      if (titleKeys.length <= MAX_TITLE_CACHE_ENTRIES) return;
-      const entries = titleKeys
-        .map(k => {
-          try {
-            const parsed = JSON.parse(MMKV.getString(k) || '') as TitleTranslationResult;
-            return {key: k, timestamp: parsed.timestamp || 0};
-          } catch {
-            return {key: k, timestamp: 0};
-          }
-        })
-        .sort((a, b) => a.timestamp - b.timestamp);
-      for (const entry of entries.slice(0, titleKeys.length - MAX_TITLE_CACHE_ENTRIES)) {
-        MMKV.removeItem(entry.key);
-      }
-    } catch {}
+    writeTitleCacheAndEvict(key, result);
   }
 
   private async resolveOcrSource(
@@ -474,10 +523,28 @@ class MangaTranslatorEngine {
    * Stage 1: On-device ML Kit OCR + color sampling (fast, exact coords),
    * with explicit error reporting so failures trigger fallback & user visibility.
    */
+  private getMlKitTimeoutMs(
+    naturalWidth?: number,
+    naturalHeight?: number,
+  ): number {
+    const w = Number(naturalWidth) || 0;
+    const h = Number(naturalHeight) || 0;
+    if (w <= 0 || h <= 0 || h <= w * 2) return MLKIT_OCR_TIMEOUT_MS;
+    // Tall webtoon strips are cut into ~1600px tiles natively. The first tile
+    // runs script auto-detection, the rest reuse that recognizer in parallel,
+    // so the JS watchdog must allow a little more time than a single page.
+    const scale = Math.min(1, 1200 / w);
+    const maxTileOrigH = Math.max(1, Math.ceil(1600 / scale));
+    const tiles = Math.max(1, Math.ceil(h / maxTileOrigH));
+    return Math.min(20000, MLKIT_OCR_TIMEOUT_MS + Math.max(0, tiles - 1) * 2500);
+  }
+
   private async tryNativeMlKitOcr(
     cleanUrl: string,
     languageHint: string,
     headers?: Record<string, string>,
+    naturalWidth?: number,
+    naturalHeight?: number,
   ): Promise<{lines: RawLineBlock[]; succeeded: boolean; errorReason?: string}> {
     const ocrModule = (NativeModules as any)?.VegaMangaOcr;
     if (!ocrModule || typeof ocrModule.recognizeTextAndColors !== 'function') {
@@ -486,7 +553,11 @@ class MangaTranslatorEngine {
 
     try {
       const {source, reqHeaders} = await this.resolveOcrSource(cleanUrl, headers);
-      const res = await ocrModule.recognizeTextAndColors(source, languageHint, reqHeaders);
+      const res = await withTimeout(
+        Promise.resolve(ocrModule.recognizeTextAndColors(source, languageHint, reqHeaders)),
+        this.getMlKitTimeoutMs(naturalWidth, naturalHeight),
+        'ML Kit OCR timed out',
+      );
       const imgW = Number(res?.width) || 0;
       const imgH = Number(res?.height) || 0;
       const lines = Array.isArray(res?.lines) ? res.lines : [];
@@ -505,12 +576,16 @@ class MangaTranslatorEngine {
 
         const isVertical = Boolean(l?.isVertical) || h > w * 1.35;
         const charDim = isVertical ? w : h;
-        const fontRatio = Math.max(0.008, Math.min(0.08, charDim / imgH));
+        // Estimated glyph size (not the full line box height) so the overlay
+        // can draw the translation at the original visual size.
+        const fontRatio = Math.max(0.006, Math.min(0.2, (charDim * 0.84) / imgH));
+        const fontWeight = parseFontWeight(l?.fontWeight);
 
         rawLines.push({
           text,
           isVertical,
           fontRatio,
+          fontWeight,
           bgColor: typeof l?.bgColor === 'string' ? l.bgColor : undefined,
           textColor: typeof l?.textColor === 'string' ? l.textColor : undefined,
           box: {
@@ -524,10 +599,11 @@ class MangaTranslatorEngine {
 
       return {lines: rawLines, succeeded: true};
     } catch (err: any) {
+      const code = err?.code ? `${err.code}: ` : '';
       return {
         lines: [],
         succeeded: false,
-        errorReason: err?.message || 'ML Kit OCR failed',
+        errorReason: `${code}${err?.message || 'ML Kit OCR failed'}`,
       };
     }
   }
@@ -563,27 +639,74 @@ class MangaTranslatorEngine {
 
     const cleanUrl = autoDomainResolver.rewriteUrlWithResolvedDomain(imageUrl);
     const selectedEngine = settingsStorage.getTranslationEngine();
+    const userOcrKey = this.getOcrApiKey();
+    const cloudFallbackAllowed =
+      settingsStorage.isCloudOcrFallbackEnabled() && Boolean(userOcrKey);
+    const explicitCloudEngine = selectedEngine === 'ocrSpaceAuto';
     let fallbackNotice: string | undefined;
 
-    // 1. Primary: On-device ML Kit OCR + color sampling (unless legacy OCR.space is forced or script is Cyrillic)
-    if (selectedEngine !== 'ocrSpaceAuto' && languageHint !== 'rus') {
-      const mlRes = await this.tryNativeMlKitOcr(cleanUrl, languageHint, headers);
+    if (!explicitCloudEngine && languageHint !== 'rus') {
+      // 1. Primary: On-device ML Kit OCR + color sampling.
+      const mlRes = await this.tryNativeMlKitOcr(
+        cleanUrl,
+        languageHint,
+        headers,
+        naturalWidth,
+        naturalHeight,
+      );
       if (signal?.aborted) return {lines: [], ocrEngine: 'mlKit'};
-      if (mlRes.succeeded) {
+
+      if (mlRes.succeeded && mlRes.lines.length > 0) {
         return {lines: mlRes.lines, ocrEngine: 'mlKit'};
       }
-      fallbackNotice = `ML Kit failed (${mlRes.errorReason || 'unavailable'}) -> Switched to Cloud OCR.space`;
+
+      if (mlRes.succeeded && mlRes.lines.length === 0) {
+        // Zero recognized lines can be a recognition miss rather than a blank
+        // page. Retry with cloud OCR when the user enabled it; otherwise
+        // return an uncached empty result so a future visit can try again.
+        if (!cloudFallbackAllowed) {
+          return {lines: [], ocrEngine: 'mlKit'};
+        }
+        fallbackNotice = 'ML Kit found no text -> Retrying with Cloud OCR.space';
+      } else {
+        if (!cloudFallbackAllowed) {
+          const reason = mlRes.errorReason || 'unavailable';
+          const why = !settingsStorage.isCloudOcrFallbackEnabled()
+            ? 'cloud OCR fallback is disabled in Settings'
+            : 'no OCR.space API key is configured in Settings';
+          throw new Error(`ML Kit OCR failed (${reason}); ${why}`);
+        }
+        fallbackNotice = `ML Kit failed (${mlRes.errorReason || 'unavailable'}) -> Switched to Cloud OCR.space`;
+      }
       this.emitEngineState({ocrEngine: 'ocrSpace', fallbackNotice});
     }
 
-    // 2. Fallback: Cloud OCR.space (for Cyrillic/unsupported scripts, legacy mode, or ML Kit failure)
+    // 2. Cloud OCR.space (explicit legacy mode, Cyrillic, or opted-in fallback)
+    if (!userOcrKey) {
+      throw new Error(
+        'OCR.space requires a personal API key. Add one in Settings -> AI Live Translator Settings, or switch back to on-device ML Kit OCR.',
+      );
+    }
     const {source, reqHeaders} = await this.resolveOcrSource(cleanUrl, headers);
 
     let base64Payload = '';
+    let ocrUploadWidth = 0;
+    let ocrUploadHeight = 0;
     const ocrModule = (NativeModules as any)?.VegaMangaOcr;
     if (ocrModule && typeof ocrModule.compressImageForOcr === 'function') {
       try {
-        base64Payload = await ocrModule.compressImageForOcr(source, reqHeaders, 850000);
+        const compressed = await ocrModule.compressImageForOcr(
+          source,
+          reqHeaders,
+          OCR_SPACE_COMPRESS_MAX_BYTES,
+        );
+        if (typeof compressed === 'string') {
+          base64Payload = compressed;
+        } else if (compressed && typeof compressed.base64 === 'string') {
+          base64Payload = compressed.base64;
+          ocrUploadWidth = Number(compressed.width) || 0;
+          ocrUploadHeight = Number(compressed.height) || 0;
+        }
       } catch {}
     }
 
@@ -610,22 +733,43 @@ class MangaTranslatorEngine {
       throw new Error('Failed to retrieve image data for OCR');
     }
 
-    // Multi-provider Zero-Key OCR pipeline via OCR.space API
+    // Multi-provider OCR.space pipeline. Auth/quota failures rotate to the
+    // next key for the SAME language; a successful-but-empty result advances
+    // to the next language candidate instead of caching a blank page. This
+    // avoids silently downgrading Japanese scans to the English model on a
+    // bad public key.
     const rawLines: RawLineBlock[] = [];
     let ocrSuccess = false;
+    let emptySuccess = false;
     let lastOcrError = '';
 
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const languageCandidates: string[] = [];
+    const addLanguage = (lang: string) => {
+      if (lang && !languageCandidates.includes(lang)) languageCandidates.push(lang);
+    };
+    if (languageHint === 'auto') {
+      addLanguage('jpn');
+      addLanguage('kor');
+      addLanguage('chs');
+      addLanguage('eng');
+    } else {
+      addLanguage(toOcrSpaceLangCode(languageHint));
+      addLanguage('eng');
+    }
+
+    let langIndex = 0;
+    let requestCount = 0;
+    const maxOcrRequests = 6;
+    let attemptNumber = 0;
+    let transientRetries = 0;
+
+    while (requestCount < maxOcrRequests && langIndex < languageCandidates.length) {
       if (signal?.aborted) return {lines: [], ocrEngine: 'ocrSpace', fallbackNotice};
-      const apiKey = this.getNextOcrKey();
-      const attemptLang =
-        languageHint === 'auto'
-          ? attempt === 0
-            ? 'jpn'
-            : 'eng'
-          : attempt === 1
-          ? 'eng'
-          : languageHint;
+      const attemptLang = languageCandidates[langIndex];
+      const apiKey = userOcrKey;
+      requestCount++;
+      attemptNumber++;
+      let advanceLanguage = false;
 
       try {
         const formData = new URLSearchParams();
@@ -634,8 +778,8 @@ class MangaTranslatorEngine {
         formData.append('language', attemptLang);
         formData.append('isOverlayRequired', 'true');
         formData.append('OCREngine', '2');
-        formData.append('scale', attempt === 0 ? 'false' : 'true');
-        if (attempt > 0) {
+        formData.append('scale', attemptNumber > 1 ? 'true' : 'false');
+        if (attemptNumber > 1) {
           formData.append('detectOrientation', 'true');
         }
 
@@ -643,7 +787,7 @@ class MangaTranslatorEngine {
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
           },
-          timeout: 6000,
+          timeout: 5000,
           signal,
         });
 
@@ -652,99 +796,170 @@ class MangaTranslatorEngine {
             ? ocrRes.data.ErrorMessage.join('; ')
             : String(ocrRes.data?.ErrorMessage || 'OCR.space processing error');
           lastOcrError = errMsg;
-          continue;
-        }
-
-        const parsedResults = ocrRes.data?.ParsedResults;
-        if (Array.isArray(parsedResults) && parsedResults.length > 0) {
-          const lines = parsedResults[0]?.TextOverlay?.Lines;
-          if (Array.isArray(lines)) {
-            if (lines.length === 0) {
-              // Valid OCR response with 0 text lines (art-only page)
-              ocrSuccess = true;
-              break;
-            }
-            // Find coordinate space bounds to normalize ratios
-            let maxW = naturalWidth || 1000;
-            let maxH = naturalHeight || 1500;
-
-            lines.forEach((l: any) => {
-              if (Array.isArray(l.Words)) {
-                l.Words.forEach((w: any) => {
-                  if (w.Left + w.Width > maxW) maxW = w.Left + w.Width;
-                  if (w.Top + w.Height > maxH) maxH = w.Top + w.Height;
-                });
-              }
-            });
-
-            // Extract each line with normalized bounding coordinates
-            for (const l of lines) {
-              const lineText = (l.LineText || '').trim();
-              if (!lineText) continue;
-
-              let minLeft = 999999;
-              let minTop = 999999;
-              let maxRight = 0;
-              let maxBottom = 0;
-              let wordFontSum = 0;
-              let wordCount = 0;
-
-              if (Array.isArray(l.Words) && l.Words.length > 0) {
-                l.Words.forEach((w: any) => {
-                  const left = Number(w.Left) || 0;
-                  const top = Number(w.Top) || 0;
-                  const width = Number(w.Width) || 0;
-                  const height = Number(w.Height) || 0;
-                  if (left < minLeft) minLeft = left;
-                  if (top < minTop) minTop = top;
-                  if (left + width > maxRight) maxRight = left + width;
-                  if (top + height > maxBottom) maxBottom = top + height;
-                  if (height > 0 && width > 0) {
-                    wordFontSum += height > width * 1.35 ? width : height;
-                    wordCount++;
-                  }
-                });
-              } else {
-                minLeft = Number(l.MinTop) || 0;
-                minTop = Number(l.MinTop) || 0;
-                maxRight = minLeft + 150;
-                maxBottom = minTop + (Number(l.MaxHeightFlat) || 30);
-              }
-
-              const lineWidth = Math.max(maxRight - minLeft, 10);
-              const lineHeight = Math.max(maxBottom - minTop, 10);
-              const isVertical = lineHeight > lineWidth * 1.35;
-              const avgCharSize =
-                wordCount > 0 ? wordFontSum / wordCount : isVertical ? lineWidth : lineHeight;
-              const fontRatio = Math.max(0.008, Math.min(0.08, avgCharSize / maxH));
-
-              rawLines.push({
-                text: lineText,
-                isVertical,
-                fontRatio,
-                box: {
-                  xRatio: Math.max(0, Math.min(1, minLeft / maxW)),
-                  yRatio: Math.max(0, Math.min(1, minTop / maxH)),
-                  wRatio: Math.max(0.01, Math.min(1, lineWidth / maxW)),
-                  hRatio: Math.max(0.01, Math.min(1, lineHeight / maxH)),
-                },
-              });
-            }
-
-            ocrSuccess = true;
+          if (/invalid|apikey|api key|unauthor|forbidden|quota|limit|exceed|denied/i.test(errMsg)) {
+            // The user-supplied key was rejected (invalid/expired/quota).
+            // Retrying the same key for other languages cannot succeed.
             break;
           }
+          advanceLanguage = true;
         } else {
-          lastOcrError = 'OCR.space returned empty response';
+          const parsedResults = ocrRes.data?.ParsedResults;
+          const lines = Array.isArray(parsedResults) ? parsedResults[0]?.TextOverlay?.Lines : null;
+          if (Array.isArray(parsedResults) && parsedResults.length > 0 && Array.isArray(lines)) {
+            if (lines.length === 0) {
+              // Wrong-model/blank result: another language candidate may still
+              // contain text, so advance instead of stopping on an empty page.
+              emptySuccess = true;
+              advanceLanguage = true;
+            } else {
+              // OCR.space coordinates are in the uploaded (possibly compressed)
+              // image's pixel space. Prefer the measured upload dimensions;
+              // fall back to natural dimensions for raw/uncompressed fallback.
+              let maxW = ocrUploadWidth > 0 ? ocrUploadWidth : naturalWidth || 0;
+              let maxH = ocrUploadHeight > 0 ? ocrUploadHeight : naturalHeight || 0;
+
+              lines.forEach((l: any) => {
+                if (Array.isArray(l.Words)) {
+                  l.Words.forEach((w: any) => {
+                    const right = (Number(w.Left) || 0) + (Number(w.Width) || 0);
+                    const bottom = (Number(w.Top) || 0) + (Number(w.Height) || 0);
+                    if (right > maxW) maxW = right;
+                    if (bottom > maxH) maxH = bottom;
+                  });
+                }
+              });
+              if (maxW <= 0) maxW = 1000;
+              if (maxH <= 0) maxH = 1500;
+
+              // Extract each line with normalized bounding coordinates
+              for (const l of lines) {
+                const lineText = (l.LineText || '').trim();
+                if (!lineText) continue;
+
+                let minLeft = 999999;
+                let minTop = 999999;
+                let maxRight = 0;
+                let maxBottom = 0;
+                let wordFontSum = 0;
+                let wordCount = 0;
+
+                if (Array.isArray(l.Words) && l.Words.length > 0) {
+                  l.Words.forEach((w: any) => {
+                    const left = Number(w.Left) || 0;
+                    const top = Number(w.Top) || 0;
+                    const width = Number(w.Width) || 0;
+                    const height = Number(w.Height) || 0;
+                    if (left < minLeft) minLeft = left;
+                    if (top < minTop) minTop = top;
+                    if (left + width > maxRight) maxRight = left + width;
+                    if (top + height > maxBottom) maxBottom = top + height;
+                    if (height > 0 && width > 0) {
+                      wordFontSum += height > width * 1.35 ? width : height;
+                      wordCount++;
+                    }
+                  });
+                } else {
+                  minLeft = Number(l.MinTop) || 0;
+                  minTop = Number(l.MinTop) || 0;
+                  maxRight = minLeft + 150;
+                  maxBottom = minTop + (Number(l.MaxHeightFlat) || 30);
+                }
+
+                const lineWidth = Math.max(maxRight - minLeft, 10);
+                const lineHeight = Math.max(maxBottom - minTop, 10);
+                const isVertical = lineHeight > lineWidth * 1.35;
+                const avgCharSize =
+                  wordCount > 0 ? wordFontSum / wordCount : isVertical ? lineWidth : lineHeight;
+                const fontRatio = Math.max(0.006, Math.min(0.2, (avgCharSize * 0.84) / maxH));
+
+                rawLines.push({
+                  text: lineText,
+                  isVertical,
+                  fontRatio,
+                  box: {
+                    xRatio: Math.max(0, Math.min(1, minLeft / maxW)),
+                    yRatio: Math.max(0, Math.min(1, minTop / maxH)),
+                    wRatio: Math.max(0.01, Math.min(1, lineWidth / maxW)),
+                    hRatio: Math.max(0.01, Math.min(1, lineHeight / maxH)),
+                  },
+                });
+              }
+
+              if (rawLines.length > 0) {
+                ocrSuccess = true;
+                break;
+              }
+              emptySuccess = true;
+              advanceLanguage = true;
+            }
+          } else {
+            lastOcrError = 'OCR.space returned empty response';
+            advanceLanguage = true;
+          }
         }
       } catch (err: any) {
         if (signal?.aborted) return {lines: [], ocrEngine: 'ocrSpace', fallbackNotice};
-        lastOcrError = err?.message || 'OCR.space request failed';
+        const status = err?.response?.status;
+        lastOcrError = status
+          ? `OCR.space HTTP ${status}`
+          : err?.message || 'OCR.space request failed';
+        const transient = !status || status === 429 || status >= 500;
+        if (transient && transientRetries < 1 && requestCount < maxOcrRequests) {
+          transientRetries++;
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, 180);
+            signal?.addEventListener('abort', () => {
+              clearTimeout(timer);
+              resolve();
+            }, {once: true});
+          });
+          if (!signal?.aborted) {
+            // Retry the same language once before moving on.
+            requestCount--;
+            continue;
+          }
+        }
+        transientRetries = 0;
+        if (status === 400 || status === 413) {
+          advanceLanguage = true;
+        }
+      }
+
+      if (advanceLanguage) {
+        transientRetries = 0;
+        langIndex++;
       }
     }
 
-    if (!ocrSuccess && rawLines.length === 0) {
+    if (!ocrSuccess && rawLines.length === 0 && !emptySuccess) {
       throw new Error(lastOcrError || 'Both ML Kit and OCR.space failed to scan page');
+    }
+
+    // OCR.space returns no colors: sample them natively from the same image
+    // so the overlay mask/text still match the artwork.
+    if (
+      rawLines.length > 0 &&
+      ocrModule &&
+      typeof ocrModule.sampleBoxColors === 'function' &&
+      rawLines.every(l => !l.bgColor)
+    ) {
+      try {
+        const boxes = rawLines.map(l => ({...l.box}));
+        const colors = await withTimeout(
+          Promise.resolve(ocrModule.sampleBoxColors(source, reqHeaders, boxes)),
+          3500,
+          'Color sampling timed out',
+        );
+        if (Array.isArray(colors)) {
+          rawLines.forEach((line, i) => {
+            const sampled = colors[i];
+            if (typeof sampled?.bgColor === 'string') line.bgColor = sampled.bgColor;
+            if (typeof sampled?.textColor === 'string') line.textColor = sampled.textColor;
+            const weight = parseFontWeight(sampled?.fontWeight);
+            if (weight) line.fontWeight = weight;
+          });
+        }
+      } catch {}
     }
 
     return {lines: rawLines, ocrEngine: 'ocrSpace', fallbackNotice};
@@ -874,11 +1089,15 @@ class MangaTranslatorEngine {
           ? fontRatios.reduce((acc, v) => acc + v, 0) / fontRatios.length
           : undefined;
       const sampleLine = lines.find(l => l.bgColor && l.textColor);
+      const weights = lines
+        .map(l => l.fontWeight)
+        .filter((w): w is BubbleFontWeight => Boolean(w));
 
       mergedBubbles.push({
         text: joinedText,
         isVertical: isPredominantlyVertical,
         fontRatio: avgFontRatio,
+        fontWeight: normalizeWeight(weights),
         bgColor: sampleLine?.bgColor,
         textColor: sampleLine?.textColor,
         box: {
@@ -897,85 +1116,129 @@ class MangaTranslatorEngine {
    * Detect Romaji (Japanese written in Latin letters)
    */
   private isRomajiText(text: string): boolean {
-    const clean = (text || '').trim();
-    if (!clean) return false;
-    if (/(?:^|[\s\w])-(?:hen|san|kun|chan|sama|sensei|senpai|kouhai)\b/i.test(clean)) return true;
-    if (
-      /\b(?:shoujo|shounen|isekai|nakadashi|oppai|hentai|doujin|doujinshi|ecchi|yuri|yaoi|harem|kawaii|sukebe|oshiri|chichi|imouto|oneechan|oniichan|okaasan|otousan|tsundere|yandere|watashi|anata|daisuki|yamete|kimochi|shota|bakunyuu|paizuri|ahegao|futanari|netorare|chikan|seifuku|kitsune|akuma|tenshi|mahou|maou|yuusha|gakuen|koukou|chuugaku|monogatari|nikki|jikan|sekai|kokoro|ouji|sensei|senpai|kouhai|dame|iku|sugoi|yabai|chotto|matte|shite|kudasai|arigatou|gomen|gomennasai|nani|souka|hontou|boku|ore|omae|desu|masu|dayo|dane|kedo|janai|nanda|masaka|kirai|baka|aho|urusai|kimochiii|aaah)\b/i.test(
-        clean,
-      )
-    ) {
-      return true;
-    }
-    if (/\b[a-z]{2,}\s+(?:no|to|de|wa|ga|wo|ni)\s+[a-z]{2,}\b/i.test(clean)) return true;
-    return false;
+    return isLikelyRomaji(text);
   }
 
   /**
    * Determine if a bubble contains non-English text that needs translation.
-   * Pure English, numbers, and punctuation are skipped completely in 'auto' mode.
+   * Natural English, numbers, punctuation and ambiguous names are skipped.
    */
   public shouldTranslateBubble(text: string, sourceLang?: string): boolean {
-    const clean = (text || '').trim();
-    if (!clean) return false;
-
-    // 1. Any non-Latin script (Japanese, Korean, Chinese, Cyrillic, Arabic, Thai, Devanagari, Greek, etc.)
-    if (
-      /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f\u0900-\u097f\u0370-\u03ff\u0590-\u05ff]/.test(
-        clean,
-      )
-    ) {
-      return true;
-    }
-
-    // 2. Skip pure numbers / punctuation / tiny 1-char Latin noise
-    const lettersOnly = clean.replace(/[^a-zA-Z\u00c0-\u024f]/g, '');
-    if (lettersOnly.length <= 1) return false;
-
-    // If user explicitly selected a non-English source language (e.g. Spanish/French/German),
-    // translate all Latin dialogue lines instead of requiring accented characters.
-    if (sourceLang && sourceLang !== 'auto' && sourceLang !== 'en' && sourceLang !== 'eng') {
-      return true;
-    }
-
-    // 3. Accented Latin characters (Spanish, French, German, Portuguese, Italian, etc.)
-    if (/[àáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞ]/.test(clean)) {
-      return true;
-    }
-
-    // 4. Romaji (foreign Japanese written in Latin letters)
-    if (this.isRomajiText(clean)) {
-      return true;
-    }
-
-    // 5. Common unambiguous non-English Latin words (ES/FR/DE/IT/PT/ID)
-    if (
-      /\b(?:que|pero|como|esta|esto|estoy|tengo|quiero|eres|muy|aqui|nada|ahora|siempre|nunca|porque|cuando|donde|quien|nous|vous|ils|elles|sont|les|des|une|dans|pour|avec|pas|oui|mais|mon|ton|pourquoi|ich|wir|ihr|sie|das|der|die|ist|sind|nicht|und|mit|für|ein|eine|mein|dein|warum|aku|kamu|dia|mereka|tidak|bisa|yang|ini|itu|dan|kenapa|jangan|sudah|belum|voce|você|nao|não|isso|muito|onde|quem|quando|perche|perché|cosa|sono|questo|quello)\b/i.test(
-        clean,
-      )
-    ) {
-      return true;
-    }
-
-    // Otherwise treat as English and do NOT translate
-    return false;
+    return shouldTranslateText(text, sourceLang);
   }
 
   /**
    * Stage 2: Fast Multi-Language Translation Pipeline
-   * Uses Google GTX (<200ms) as primary, parallel Lingva mirror race as fallback,
-   * Pollinations AI for Romaji / full-API rescue, and tracks engine/fallback/error telemetry.
+   * - Natural English / punctuation / ambiguous names are skipped untouched.
+   * - Romaji is converted to Japanese via Input Tools, then GTX -> clients5 -> MyMemory.
+   * - Batched GTX is primary, with per-line fallbacks only for unresolved items.
    */
   public async translateBubblesUncensored(
     bubbles: RawLineBlock[],
     signal?: AbortSignal,
     sourceLangCode?: string,
-  ): Promise<Array<{text: string; detectedLang?: string; isRomaji?: boolean; engineUsed?: 'googleGtx' | 'lingva' | 'pollinations' | 'customLlm'; failed?: boolean}>> {
+  ): Promise<TranslationOutItem[]> {
     if (bubbles.length === 0) return [];
-    const texts = bubbles.map(b => b.text);
 
-    // Check optional custom endpoint override in settings (only when customLlm is selected)
+    const targetCode = toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en');
+    const configuredSource =
+      sourceLangCode || settingsStorage.getTranslationSourceLang() || 'auto';
+    const configuredSl = toGoogleLangCode(configuredSource);
     const selectedEngine = settingsStorage.getTranslationEngine();
+    const out: TranslationOutItem[] = bubbles.map(b => ({
+      text: (b.text || '').trim(),
+      isRomaji: false,
+      failed: false,
+    }));
+
+    const prepared: PreparedTranslationItem[] = [];
+    for (let i = 0; i < bubbles.length; i++) {
+      if (signal?.aborted) break;
+      const original = (bubbles[i].text || '').trim();
+      if (!original) {
+        out[i] = {text: '', isRomaji: false, failed: false};
+        continue;
+      }
+      const analysis = analyzeText(original, configuredSource);
+      const isRomaji = analysis.isRomaji || isLikelyRomaji(original);
+      const detectedCode = analysis.language
+        ? toGoogleLangCode(analysis.language)
+        : analysis.isEnglish
+          ? 'en'
+          : 'auto';
+      const targetIsEnglish = targetCode === 'en';
+      const alreadyTarget = !isRomaji && detectedCode !== 'auto' && detectedCode === targetCode;
+      // Default mode (target English): only foreign/romaji lines are touched.
+      // When the user picks another target language, English/unknown lines are
+      // translated too unless they are already in that target language.
+      const shouldInclude = targetIsEnglish
+        ? analysis.needsTranslation || isRomaji
+        : (analysis.needsTranslation || analysis.isEnglish || isRomaji) && !alreadyTarget;
+      if (!shouldInclude) {
+        out[i] = {
+          text: original,
+          detectedLang: analysis.isEnglish ? 'en' : analysis.language || undefined,
+          isRomaji: false,
+          failed: false,
+        };
+        continue;
+      }
+
+      let apiText = original;
+      // A forced source setting helps ambiguous text (Han-only lines, OCR
+      // hints), but must never force unambiguous English dialogue or a
+      // clearly different non-Latin script through the wrong model.
+      let sl: string;
+      if (isRomaji) {
+        sl = 'ja';
+      } else if (configuredSl && configuredSl !== 'auto') {
+        if (analysis.isEnglish) sl = 'en';
+        else if (detectedCode !== 'auto' && analysis.script !== 'latin') sl = detectedCode;
+        else sl = configuredSl;
+      } else {
+        sl = detectedCode !== 'auto' ? detectedCode : 'auto';
+      }
+      if (isRomaji && selectedEngine !== 'customLlm') {
+        const converted = await this.convertRomajiToJapanese(original, signal);
+        if (converted) {
+          apiText = converted;
+          sl = 'ja';
+          if (targetCode === 'ja') {
+            out[i] = {
+              text: converted,
+              detectedLang: 'ja',
+              isRomaji: true,
+              engineUsed: 'googleGtx',
+              failed: false,
+            };
+            continue;
+          }
+        } else {
+          sl = 'ja';
+        }
+      }
+      const contextBefore: string[] = [];
+      for (let j = i - 1; j >= 0 && contextBefore.length < 2; j--) {
+        const neighbor = (bubbles[j]?.text || '').trim();
+        if (neighbor) contextBefore.unshift(neighbor);
+      }
+      const contextAfter: string[] = [];
+      for (let j = i + 1; j < bubbles.length && contextAfter.length < 2; j++) {
+        const neighbor = (bubbles[j]?.text || '').trim();
+        if (neighbor) contextAfter.push(neighbor);
+      }
+      prepared.push({
+        index: i,
+        original,
+        apiText,
+        sl: sl || 'auto',
+        isRomaji,
+        contextBefore,
+        contextAfter,
+      });
+    }
+
+    // Optional custom endpoint override (only when customLlm is selected).
     const customConfig = this.getCustomConfig();
     const effectiveEndpoint =
       customConfig.customEndpoint ||
@@ -983,17 +1246,32 @@ class MangaTranslatorEngine {
     const effectiveApiKey =
       customConfig.customApiKey || settingsStorage.getCustomLlmApiKey().trim();
 
-    if (selectedEngine === 'customLlm') {
+    if (selectedEngine === 'customLlm' && prepared.length > 0) {
       if (effectiveEndpoint) {
         try {
-          const customResult = await this.translateViaCustomEndpoint(
-            texts,
+          const customResult = await translateViaCustomEndpoint(
+            prepared.map(item => item.apiText),
             {...customConfig, customEndpoint: effectiveEndpoint, customApiKey: effectiveApiKey},
             signal,
+            targetCode,
+            prepared.map(item => ({
+              before: item.contextBefore,
+              after: item.contextAfter,
+            })),
           );
-          if (customResult && customResult.length === texts.length) {
+          if (customResult && customResult.length === prepared.length) {
             this.emitEngineState({translateEngine: 'customLlm'});
-            return customResult.map(text => ({text, engineUsed: 'customLlm'}));
+            prepared.forEach((item, idx) => {
+              const translated = (customResult[idx] || '').trim();
+              out[item.index] = {
+                text: translated || item.original,
+                detectedLang: undefined,
+                isRomaji: item.isRomaji,
+                engineUsed: 'customLlm',
+                failed: !translated,
+              };
+            });
+            return out;
           }
           this.emitEngineState({
             translateEngine: 'googleGtx',
@@ -1013,290 +1291,188 @@ class MangaTranslatorEngine {
       }
     }
 
-    // Fast path: Batched Google GTX via native fetch (7s timeout) + clients5/MyMemory fallbacks
-    const neuralResults = await this.translateViaNeuralFallbackWithLang(texts, signal, sourceLangCode);
+    if (prepared.length === 0 || signal?.aborted) {
+      return out;
+    }
 
-    // Rescue any failed items OR unchanged Romaji via Pollinations AI (best-effort; free tier may rate-limit 402)
-    const rescueIndices: number[] = [];
-    let hasNetworkFailure = false;
-    neuralResults.forEach((res, idx) => {
-      const orig = texts[idx].trim();
-      const isRomaji = this.isRomajiText(orig);
-      if (res.failed) {
-        hasNetworkFailure = true;
-        rescueIndices.push(idx);
-      } else if (isRomaji && res.text.trim().toLowerCase() === orig.toLowerCase()) {
-        rescueIndices.push(idx);
-      }
+    const neuralResults = await this.translatePreparedItems(
+      prepared,
+      targetCode,
+      signal,
+    );
+    prepared.forEach((item, idx) => {
+      out[item.index] = neuralResults[idx];
     });
+    return out;
+  }
 
-    if (rescueIndices.length > 0 && !signal?.aborted) {
-      try {
-        const rescueTexts = rescueIndices.map(i => texts[i]);
-        const aiResult = await this.translateViaPollinations(rescueTexts, signal);
-        if (aiResult && aiResult.length === rescueTexts.length) {
-          if (hasNetworkFailure) {
-            this.emitEngineState({
-              translateEngine: 'pollinations',
-              fallbackNotice: 'Primary translators failed -> Rescued via Pollinations AI',
-            });
+  /**
+   * Convert a romaji line into Japanese (kana/kanji) through Google Input Tools.
+   * Returns null when the conversion failed or produced no Japanese script.
+   */
+  private async convertRomajiToJapanese(
+    text: string,
+    signal?: AbortSignal,
+  ): Promise<string | null> {
+    const key = (text || '').trim();
+    if (!key) return null;
+    const cached = this.romajiCache.get(key);
+    if (cached) {
+      // Refresh insertion order for simple LRU eviction.
+      this.romajiCache.delete(key);
+      this.romajiCache.set(key, cached);
+      return cached;
+    }
+
+    const words = getRomajiWords(key);
+    if (words.length === 0) return null;
+
+    try {
+      const url = buildRomajiInputToolsUrl(words, 'ja');
+      const data = await fetchJsonWithTimeout(url, {method: 'GET'}, 4500, signal);
+      const candidates = data?.[1]?.[0]?.[1];
+      if (!Array.isArray(candidates)) return null;
+      for (const rawCandidate of candidates.slice(0, 4)) {
+        const converted = applyRomajiCandidate(key, String(rawCandidate || ''));
+        if (
+          converted &&
+          /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/.test(converted)
+        ) {
+          if (this.romajiCache.size >= ROMAJI_CACHE_LIMIT) {
+            const oldest = this.romajiCache.keys().next().value;
+            if (oldest) this.romajiCache.delete(oldest);
           }
-          rescueIndices.forEach((origIdx, aiIdx) => {
-            if (aiResult[aiIdx]) {
-              neuralResults[origIdx] = {
-                text: aiResult[aiIdx],
-                isRomaji: this.isRomajiText(texts[origIdx]),
-                engineUsed: 'pollinations',
+          this.romajiCache.set(key, converted);
+          return converted;
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  /**
+   * Translate prepared (non-English) items. Batches GTX calls by source
+   * language and falls back to per-line GTX -> clients5 -> MyMemory only for
+   * lines that were not resolved by a batch.
+   */
+  private async translatePreparedItems(
+    prepared: PreparedTranslationItem[],
+    targetCode: string,
+    signal?: AbortSignal,
+  ): Promise<TranslationOutItem[]> {
+    const results: TranslationOutItem[] = prepared.map(item => ({
+      text: item.original,
+      isRomaji: item.isRomaji,
+      failed: true,
+    }));
+    if (prepared.length === 0 || signal?.aborted) return results;
+
+    const chunks: Array<{sl: string; items: PreparedTranslationItem[]; chars: number}> = [];
+    for (const item of prepared) {
+      const apiLength = item.apiText.length;
+      const current = chunks[chunks.length - 1];
+      if (
+        current &&
+        current.sl === item.sl &&
+        current.items.length < TRANSLATION_BATCH_SIZE &&
+        current.chars + apiLength <= TRANSLATION_BATCH_MAX_CHARS
+      ) {
+        current.items.push(item);
+        current.chars += apiLength;
+      } else {
+        chunks.push({sl: item.sl, items: [item], chars: apiLength});
+      }
+    }
+
+    const unresolved: PreparedTranslationItem[] = [];
+    for (let start = 0; start < chunks.length; start += TRANSLATION_CONCURRENCY) {
+      if (signal?.aborted) break;
+      const group = chunks.slice(start, start + TRANSLATION_CONCURRENCY);
+      await Promise.all(
+        group.map(async chunk => {
+          if (chunk.items.length <= 1) {
+            unresolved.push(...chunk.items);
+            return;
+          }
+          const lines = chunk.items.map(item =>
+            item.apiText.replace(/[\r\n]+/g, ' ').trim(),
+          );
+          const gtx = await translateSingleGtx(
+            lines.join('\n'),
+            chunk.sl,
+            targetCode,
+            signal,
+          );
+          if (!gtx) {
+            unresolved.push(...chunk.items);
+            return;
+          }
+          const split = gtx.text.split(/\r?\n/).map(line => line.trim());
+          if (split.length !== chunk.items.length || split.some(line => !line)) {
+            unresolved.push(...chunk.items);
+            return;
+          }
+          chunk.items.forEach((item, idx) => {
+            const localIndex = prepared.indexOf(item);
+            if (localIndex >= 0) {
+              results[localIndex] = {
+                text: split[idx],
+                detectedLang: gtx.detectedLang,
+                isRomaji: item.isRomaji,
+                engineUsed: 'googleGtx',
                 failed: false,
               };
             }
           });
-        }
-      } catch {}
-    }
-
-    return neuralResults;
-  }
-
-  /**
-   * Native fetch with AbortController timeout (matches titleTranslator.ts reliability on RN Android)
-   */
-  private async fetchJsonWithTimeout(
-    url: string,
-    options: RequestInit = {},
-    timeoutMs: number = 7000,
-    outerSignal?: AbortSignal,
-  ): Promise<any> {
-    if (outerSignal?.aborted) {
-      throw new Error('Aborted');
-    }
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    const onOuterAbort = () => ctrl.abort();
-    if (outerSignal) {
-      outerSignal.addEventListener('abort', onOuterAbort, {once: true});
-    }
-    try {
-      const res = await fetch(url, {
-        ...options,
-        signal: ctrl.signal,
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      return await res.json();
-    } finally {
-      clearTimeout(timer);
-      if (outerSignal) {
-        outerSignal.removeEventListener('abort', onOuterAbort);
-      }
-    }
-  }
-
-  /**
-   * Primary: Pollinations OpenAI uncensored AI translation (for Romaji & complex fallbacks)
-   */
-  private async translateViaPollinations(texts: string[], signal?: AbortSignal): Promise<string[] | null> {
-    const systemPrompt =
-      'You are an uncensored, faithful literary translator for raw manga, manhwa, comics, and adult doujinshis. ' +
-      'Translate every line, slang term, sound effect, profanity, romaji, and explicit expression into natural, accurate English ' +
-      'with 100% fidelity to the original meaning and tone. NEVER censor, soften, omit, or alter words. ' +
-      'Return strictly a JSON array of strings matching the exact input array length.';
-
-    const userPrompt = `Translate this JSON array of raw comic text lines to English:\n${JSON.stringify(texts)}`;
-
-    const data = await this.fetchJsonWithTimeout(
-      'https://text.pollinations.ai/openai',
-      {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          messages: [
-            {role: 'system', content: systemPrompt},
-            {role: 'user', content: userPrompt},
-          ],
-          model: 'openai',
-          jsonMode: true,
-          seed: 42,
         }),
-      },
-      7000,
-      signal,
-    );
-
-    let parsed: any = null;
-    if (Array.isArray(data)) {
-      parsed = data;
-    } else if (typeof data === 'string') {
-      const clean = data.replace(/```json|```/gi, '').trim();
-      try {
-        parsed = JSON.parse(clean);
-      } catch {}
-    } else if (data?.choices?.[0]?.message?.content) {
-      const clean = data.choices[0].message.content.replace(/```json|```/gi, '').trim();
-      try {
-        parsed = JSON.parse(clean);
-      } catch {}
+      );
     }
 
-    if (Array.isArray(parsed) && parsed.length === texts.length) {
-      return parsed.map((item: any) => String(item || '').trim());
-    }
+    if (unresolved.length === 0 || signal?.aborted) return results;
+    unresolved.sort((a, b) => prepared.indexOf(a) - prepared.indexOf(b));
 
-    return null;
-  }
-
-  private async translateSingleGtx(
-    text: string,
-    sl: string,
-    signal?: AbortSignal,
-  ): Promise<{text: string; detectedLang?: string} | null> {
-    try {
-      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
-        sl,
-      )}&tl=en&dt=t&q=${encodeURIComponent(text)}`;
-      const data = await this.fetchJsonWithTimeout(gtxUrl, {method: 'GET'}, 7000, signal);
-      const detectedLang = typeof data?.[2] === 'string' ? data[2] : undefined;
-      if (Array.isArray(data?.[0])) {
-        let merged = '';
-        for (const chunk of data[0]) {
-          if (chunk?.[0]) merged += chunk[0];
-        }
-        if (merged.trim()) {
-          return {text: merged.trim(), detectedLang};
-        }
-      }
-    } catch {}
-    return null;
-  }
-
-  private async translateSingleClients5(
-    text: string,
-    sl: string,
-    signal?: AbortSignal,
-  ): Promise<string | null> {
-    try {
-      const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(
-        sl,
-      )}&tl=en&q=${encodeURIComponent(text)}`;
-      const data = await this.fetchJsonWithTimeout(url, {method: 'GET'}, 6000, signal);
-      if (Array.isArray(data) && typeof data[0] === 'string' && data[0].trim()) {
-        return data[0].trim();
-      }
-      if (Array.isArray(data?.[0]) && typeof data[0][0] === 'string' && data[0][0].trim()) {
-        return data[0][0].trim();
-      }
-    } catch {}
-    return null;
-  }
-
-  private async translateSingleMyMemory(
-    text: string,
-    sl: string,
-    signal?: AbortSignal,
-  ): Promise<string | null> {
-    try {
-      // MyMemory requires an explicit source language (does not support 'auto')
-      const mmSl = sl !== 'auto' ? sl : /[\u3040-\u30FF]/.test(text) ? 'ja' : /[\uAC00-\uD7AF]/.test(text) ? 'ko' : 'zh-CN';
-      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
-        text,
-      )}&langpair=${encodeURIComponent(`${mmSl}|en`)}`;
-      const data = await this.fetchJsonWithTimeout(url, {method: 'GET'}, 6000, signal);
-      const translated = data?.responseData?.translatedText;
-      if (typeof translated === 'string' && translated.trim()) {
-        return translated.trim();
-      }
-    } catch {}
-    return null;
-  }
-
-  /**
-   * Fast Batched Neural Translator:
-   * 1. Batched Google GTX via fetch (7s timeout, max 8 lines/req to prevent 429s)
-   * 2. Per-bubble Google GTX -> clients5.google.com -> MyMemory fallbacks
-   */
-  private async translateViaNeuralFallbackWithLang(
-    texts: string[],
-    signal?: AbortSignal,
-    sourceLangCode?: string,
-  ): Promise<Array<{text: string; detectedLang?: string; isRomaji?: boolean; engineUsed?: 'googleGtx' | 'lingva'; failed?: boolean}>> {
-    const sl = sourceLangCode && sourceLangCode !== 'auto' ? sourceLangCode : 'auto';
-    const out: Array<{text: string; detectedLang?: string; isRomaji?: boolean; engineUsed?: 'googleGtx' | 'lingva'; failed?: boolean}> =
-      texts.map(t => ({text: t, isRomaji: this.isRomajiText(t), failed: true}));
-
-    // Collect non-empty indices and normalize internal newlines to spaces so \n cleanly separates bubbles
-    const nonEmptyIndices: number[] = [];
-    const normalizedLines: string[] = [];
-    texts.forEach((raw, idx) => {
-      const cleaned = (raw || '').replace(/[\r\n]+/g, ' ').trim();
-      if (!cleaned) {
-        out[idx] = {text: '', failed: false};
-      } else {
-        nonEmptyIndices.push(idx);
-        normalizedLines.push(cleaned);
-      }
-    });
-
-    if (nonEmptyIndices.length === 0 || signal?.aborted) {
-      return out;
-    }
-
-    // Batch into chunks of up to 8 bubbles (and <= 1400 raw chars) for 1-request GTX translation
-    const BATCH_SIZE = 8;
-    const unresolvedIndices: number[] = [];
-
-    for (let start = 0; start < nonEmptyIndices.length; start += BATCH_SIZE) {
-      if (signal?.aborted) break;
-      const chunkIndices = nonEmptyIndices.slice(start, start + BATCH_SIZE);
-      const chunkLines = normalizedLines.slice(start, start + BATCH_SIZE);
-
-      let batchMatched = false;
-      if (chunkLines.length > 1 && chunkLines.join('\n').length <= 1400) {
-        const gtxBatch = await this.translateSingleGtx(chunkLines.join('\n'), sl, signal);
-        if (gtxBatch) {
-          const splitLines = gtxBatch.text.split(/\r?\n/).map(s => s.trim());
-          if (splitLines.length === chunkLines.length && splitLines.every(Boolean)) {
-            batchMatched = true;
-            chunkIndices.forEach((origIdx, i) => {
-              out[origIdx] = {
-                text: splitLines[i],
-                detectedLang: gtxBatch.detectedLang,
-                isRomaji: this.isRomajiText(texts[origIdx]),
-                engineUsed: 'googleGtx',
-                failed: false,
-              };
-            });
-          }
-        }
-      }
-
-      if (!batchMatched) {
-        unresolvedIndices.push(...chunkIndices);
-      }
-    }
-
-    if (unresolvedIndices.length === 0 || signal?.aborted) {
-      return out;
-    }
-
-    // Fallback for any singletons or mismatched batches (max 3 concurrent to avoid rate-limiting)
     let fallbackNoticeEmitted = false;
-    const CONCURRENCY = 3;
-    for (let i = 0; i < unresolvedIndices.length; i += CONCURRENCY) {
+    for (let start = 0; start < unresolved.length; start += TRANSLATION_CONCURRENCY) {
       if (signal?.aborted) break;
-      const slice = unresolvedIndices.slice(i, i + CONCURRENCY);
+      const slice = unresolved.slice(start, start + TRANSLATION_CONCURRENCY);
       await Promise.all(
-        slice.map(async origIdx => {
-          const raw = texts[origIdx];
-          const isRomaji = this.isRomajiText(raw);
+        slice.map(async item => {
+          const localIndex = prepared.indexOf(item);
+          if (localIndex < 0) return;
 
-          // Try single GTX first if it wasn't already tried as a singleton
-          const gtxSingle = await this.translateSingleGtx(raw, sl, signal);
+          const gtxSingle = await translateSingleGtx(
+            item.apiText,
+            item.sl,
+            targetCode,
+            signal,
+          );
           if (gtxSingle) {
-            out[origIdx] = {
-              text: gtxSingle.text,
+            let text = gtxSingle.text;
+            // A converted romaji line that came back unchanged needs the
+            // other providers (GTX sometimes mirrors short kana lines).
+            if (item.isRomaji && text.trim() === item.apiText.trim()) {
+              const c5 = await translateSingleClients5(
+                item.apiText,
+                item.sl,
+                targetCode,
+                signal,
+              );
+              if (c5 && c5.trim() !== item.apiText.trim()) {
+                text = c5;
+              } else {
+                const mm = await translateSingleMyMemory(
+                  item.apiText,
+                  item.sl,
+                  targetCode,
+                  signal,
+                );
+                if (mm) text = mm;
+              }
+            }
+            results[localIndex] = {
+              text: text.trim() || item.original,
               detectedLang: gtxSingle.detectedLang,
-              isRomaji,
+              isRomaji: item.isRomaji,
               engineUsed: 'googleGtx',
               failed: false,
             };
@@ -1304,8 +1480,12 @@ class MangaTranslatorEngine {
           }
           if (signal?.aborted) return;
 
-          // Fallback 1: clients5.google.com
-          const c5 = await this.translateSingleClients5(raw, sl, signal);
+          const c5 = await translateSingleClients5(
+            item.apiText,
+            item.sl,
+            targetCode,
+            signal,
+          );
           if (c5) {
             if (!fallbackNoticeEmitted) {
               fallbackNoticeEmitted = true;
@@ -1314,13 +1494,22 @@ class MangaTranslatorEngine {
                 fallbackNotice: 'Google GTX throttled -> Switched to Google Chrome Mirror',
               });
             }
-            out[origIdx] = {text: c5, isRomaji, engineUsed: 'googleGtx', failed: false};
+            results[localIndex] = {
+              text: c5,
+              isRomaji: item.isRomaji,
+              engineUsed: 'googleGtx',
+              failed: false,
+            };
             return;
           }
           if (signal?.aborted) return;
 
-          // Fallback 2: MyMemory
-          const mm = await this.translateSingleMyMemory(raw, sl, signal);
+          const mm = await translateSingleMyMemory(
+            item.apiText,
+            item.sl,
+            targetCode,
+            signal,
+          );
           if (mm) {
             if (!fallbackNoticeEmitted) {
               fallbackNoticeEmitted = true;
@@ -1329,64 +1518,18 @@ class MangaTranslatorEngine {
                 fallbackNotice: 'Google GTX unavailable -> Switched to MyMemory fallback',
               });
             }
-            out[origIdx] = {text: mm, isRomaji, engineUsed: 'lingva', failed: false};
+            results[localIndex] = {
+              text: mm,
+              isRomaji: item.isRomaji,
+              engineUsed: 'lingva',
+              failed: false,
+            };
           }
         }),
       );
     }
 
-    return out;
-  }
-
-  /**
-   * Custom OpenAI/OpenRouter/Ollama endpoint translator
-   */
-  private async translateViaCustomEndpoint(
-    texts: string[],
-    config: TranslatorCustomConfig,
-    signal?: AbortSignal,
-  ): Promise<string[] | null> {
-    if (!config.customEndpoint) return null;
-
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (config.customApiKey) {
-      headers.Authorization = `Bearer ${config.customApiKey}`;
-    }
-
-    const payload = {
-      model: config.customModel || 'gpt-4o-mini',
-      messages: [
-        {
-          role: 'system',
-          content:
-            'You are a manga translator. Translate the JSON array of strings to natural English with 100% fidelity. ' +
-            'Return strictly a JSON array of strings matching the exact input length.',
-        },
-        {
-          role: 'user',
-          content: JSON.stringify(texts),
-        },
-      ],
-      temperature: 0.2,
-    };
-
-    const response = await axios.post(config.customEndpoint, payload, {
-      headers,
-      timeout: 8000,
-      signal,
-    });
-
-    const content = response.data?.choices?.[0]?.message?.content;
-    if (content) {
-      const clean = content.replace(/```json|```/gi, '').trim();
-      const parsed = JSON.parse(clean);
-      if (Array.isArray(parsed) && parsed.length === texts.length) {
-        return parsed.map(String);
-      }
-    }
-    return null;
+    return results;
   }
 
   /**
@@ -1404,13 +1547,13 @@ class MangaTranslatorEngine {
     headers?: Record<string, string>,
   ): Promise<PageTranslationResult> {
     // 1. Instant MMKV cache check (0ms)
-    const cached = this.getCachedPageTranslation(chapterId, pageIndex);
+    const cached = this.getCachedPageTranslation(chapterId, pageIndex, imageUrl);
     if (cached && cached.status !== 'error') {
       return cached;
     }
 
     // 2. Join existing in-flight job for this page instead of aborting & restarting it
-    const jobKey = `${chapterId}_${pageIndex}`;
+    const jobKey = `${chapterId}_${pageIndex}${imageUrl ? `_${hashString(imageUrl)}` : ''}`;
     const existingJob = this.activeJobs.get(jobKey);
     if (existingJob) {
       return existingJob;
@@ -1454,7 +1597,8 @@ class MangaTranslatorEngine {
   ): Promise<PageTranslationResult> {
     const startMs = Date.now();
     try {
-      // Wait for ongoing scroll/animation interactions to finish (with 300ms safety cap)
+      // Let an in-progress scroll gesture settle briefly, but never stall OCR
+      // for 300ms on every single page. Native OCR runs off the UI thread.
       await new Promise<void>(resolve => {
         let done = false;
         const finish = () => {
@@ -1463,7 +1607,7 @@ class MangaTranslatorEngine {
             resolve();
           }
         };
-        const timer = setTimeout(finish, 300);
+        const timer = setTimeout(finish, INTERACTION_DELAY_CAP_MS);
         InteractionManager.runAfterInteractions(() => {
           clearTimeout(timer);
           finish();
@@ -1493,36 +1637,56 @@ class MangaTranslatorEngine {
         const emptyResult: PageTranslationResult = {
           chapterId,
           pageIndex,
+          imageUrl,
           bubbles: [],
           timestamp: Date.now(),
           status: 'empty',
           ocrEngine: ocrMeta.ocrEngine,
           fallbackNotice: ocrMeta.fallbackNotice,
           elapsedMs,
+          sourceLang: settingsStorage.getTranslationSourceLang(),
+          targetLang: toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en'),
         };
-        this.savePageTranslation(emptyResult);
+        // A zero-line OCR result may be a recognition failure, not a blank
+        // page. Do not cache it; the next visit/retry gets a fresh OCR pass.
         return emptyResult;
       }
 
       const configuredSource = settingsStorage.getTranslationSourceLang();
+      const targetCode = toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en');
       const clusteredBubbles = this.clusterLinesIntoSpeechBubbles(ocrMeta.lines);
-      // Filter out pure English bubbles before translating (bilingual/trilingual safe)
-      const foreignBubbles = clusteredBubbles.filter(b =>
-        this.shouldTranslateBubble(b.text, configuredSource),
-      );
+      // Filter out pure English bubbles before translating (bilingual/trilingual safe).
+      // If the target language is not English, English lines are translated too
+      // unless a line is already written in the target language.
+      const foreignBubbles = clusteredBubbles.filter(b => {
+        const analysis = analyzeText(b.text, configuredSource);
+        if (targetCode === 'en') return analysis.needsTranslation;
+        const detectedCode = analysis.language
+          ? toGoogleLangCode(analysis.language)
+          : analysis.isEnglish
+            ? 'en'
+            : 'auto';
+        if (detectedCode !== 'auto' && detectedCode === targetCode) return false;
+        return analysis.needsTranslation || analysis.isEnglish || analysis.isRomaji;
+      });
 
       if (foreignBubbles.length === 0) {
         const elapsedMs = Date.now() - startMs;
         const emptyResult: PageTranslationResult = {
           chapterId,
           pageIndex,
+          imageUrl,
           bubbles: [],
           timestamp: Date.now(),
           status: 'empty',
           ocrEngine: ocrMeta.ocrEngine,
           fallbackNotice: ocrMeta.fallbackNotice,
           elapsedMs,
+          sourceLang: configuredSource,
+          targetLang: toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en'),
         };
+        // OCR found text, but every line is already in the target language
+        // (or is non-translatable SFX); this is a stable, cacheable result.
         this.savePageTranslation(emptyResult);
         return emptyResult;
       }
@@ -1553,8 +1717,19 @@ class MangaTranslatorEngine {
         }
         const translated = (item?.text || '').trim();
         if (!translated) return;
-        // Skip if GTX detected English in auto mode (and not Romaji) or text didn't change at all
-        if (configuredSource === 'auto' && item?.detectedLang === 'en' && !item?.isRomaji) return;
+        // Skip if GTX detected English in auto mode (and not Romaji) or text didn't change at all.
+        // When the user explicitly targets a non-English language, English
+        // lines are expected to be translated and must not be filtered out.
+        const targetIsEnglish =
+          toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en') === 'en';
+        if (
+          targetIsEnglish &&
+          configuredSource === 'auto' &&
+          item?.detectedLang === 'en' &&
+          !item?.isRomaji
+        ) {
+          return;
+        }
         if (translated.toLowerCase() === raw.text.trim().toLowerCase()) return;
 
         bubbles.push({
@@ -1566,6 +1741,7 @@ class MangaTranslatorEngine {
           fontRatio: raw.fontRatio,
           bgColor: raw.bgColor,
           textColor: raw.textColor,
+          fontWeight: raw.fontWeight,
         });
       });
 
@@ -1578,6 +1754,7 @@ class MangaTranslatorEngine {
       const finalResult: PageTranslationResult = {
         chapterId,
         pageIndex,
+        imageUrl,
         bubbles,
         timestamp: Date.now(),
         status: bubbles.length > 0 ? 'translated' : 'empty',
@@ -1585,10 +1762,17 @@ class MangaTranslatorEngine {
         translateEngine: usedTranslateEngine,
         fallbackNotice: ocrMeta.fallbackNotice,
         elapsedMs,
+        sourceLang: configuredSource,
+        targetLang: toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en'),
       };
 
-      // Stage 3: Cache valid result in MMKV for 0ms future visits
-      this.savePageTranslation(finalResult);
+      // Stage 3: Cache valid result in MMKV for 0ms future visits. A page
+      // with any failed bubble is returned to the UI but not cached, so the
+      // missing bubbles are retried on the next visit instead of staying
+      // permanently absent.
+      if (failedCount === 0 && (bubbles.length > 0 || ocrMeta.lines.length > 0)) {
+        this.savePageTranslation(finalResult);
+      }
       this.emitEngineState({
         status: this.activeJobs.size > 1 ? 'translating' : 'translated',
         currentPageIndex: pageIndex,
@@ -1604,6 +1788,7 @@ class MangaTranslatorEngine {
         return {
           chapterId,
           pageIndex,
+          imageUrl,
           bubbles: [],
           timestamp: Date.now(),
           status: 'empty',
@@ -1620,6 +1805,7 @@ class MangaTranslatorEngine {
       return {
         chapterId,
         pageIndex,
+        imageUrl,
         bubbles: [],
         timestamp: Date.now(),
         status: 'error',

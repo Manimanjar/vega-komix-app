@@ -11,6 +11,12 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import AppText from '../ui/Text';
 import {settingsStorage} from '../../lib/storage';
 import type {TranslatedBubble} from '../../lib/translator/mangaTranslatorEngine';
+import {
+  fitFontSizeToBox,
+  resolveBubbleMaskLayout,
+  resolveFontStyle,
+  type OverlayLayoutOptions,
+} from '../../lib/translator/overlayLayout';
 
 export interface TranslatedBubbleOverlayProps {
   bubbles: TranslatedBubble[];
@@ -19,6 +25,9 @@ export interface TranslatedBubbleOverlayProps {
   visible?: boolean;
   bubbleStyle?: 'autoMatch' | 'whiteBubble' | 'darkBox';
   onRetryBubble?: (bubble: TranslatedBubble) => void;
+  contentFit?: OverlayLayoutOptions['contentFit'];
+  imageAspectRatio?: number;
+  imageInset?: number;
 }
 
 interface SingleBubbleProps {
@@ -27,6 +36,7 @@ interface SingleBubbleProps {
   renderedHeight: number;
   bubbleStyle: 'autoMatch' | 'whiteBubble' | 'darkBox';
   onPress: (bubble: TranslatedBubble) => void;
+  layoutOptions: OverlayLayoutOptions;
 }
 
 const SingleBubbleView = React.memo<SingleBubbleProps>(({
@@ -35,19 +45,35 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
   renderedHeight,
   bubbleStyle,
   onPress,
+  layoutOptions,
 }) => {
-  // Lock to original text bounding box with proportional stroke-coverage padding
-  // so 100% of original glyph edges/outlines are masked underneath.
-  const rawW = bubble.box.wRatio * renderedWidth;
-  const rawH = bubble.box.hRatio * renderedHeight;
-  const padX = Math.max(3, Math.round(rawH * 0.08));
-  const padY = Math.max(2, Math.round(rawH * 0.08));
-
-  const width = Math.min(renderedWidth, Math.max(rawW + padX * 2, 14));
-  const height = Math.min(renderedHeight, Math.max(rawH + padY * 2, 12));
-  const left = Math.max(0, Math.min(renderedWidth - width, bubble.box.xRatio * renderedWidth - padX));
-  const top = Math.max(0, Math.min(renderedHeight - height, bubble.box.yRatio * renderedHeight - padY));
-  const borderRadius = Math.min(6, Math.max(2, Math.round(Math.min(width, height) * 0.14)));
+  // Map the OCR box onto the exact rendered bitmap (handling contain/cover
+  // letterboxing) and cover the source glyphs with a near-identical mask.
+  const layout = useMemo(
+    () =>
+      resolveBubbleMaskLayout(
+        bubble.box,
+        renderedWidth,
+        renderedHeight,
+        bubble.fontRatio,
+        {
+          ...layoutOptions,
+          isVertical: bubble.isVertical,
+          text: bubble.translatedText,
+        },
+      ),
+    [
+      bubble.box,
+      bubble.fontRatio,
+      bubble.isVertical,
+      bubble.translatedText,
+      renderedWidth,
+      renderedHeight,
+      layoutOptions.contentFit,
+      layoutOptions.imageAspectRatio,
+      layoutOptions.imageInset,
+    ],
+  );
 
   const resolvedColors = useMemo(() => {
     if (bubbleStyle === 'darkBox') {
@@ -58,76 +84,96 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
     }
     return {
       bg: bubble.bgColor || '#FAF9F6',
-      fg: bubble.textColor || '#111115',
+      fg: bubble.textColor || resolveFontStyle(bubble.fontWeight, bubble.bgColor, bubble.textColor).color,
     };
-  }, [bubbleStyle, bubble.bgColor, bubble.textColor]);
+  }, [bubbleStyle, bubble.bgColor, bubble.textColor, bubble.fontWeight]);
 
-  // Match original OCR font size directly, letting adjustsFontSizeToFit shrink only if needed
-  const fontSize = useMemo(() => {
-    if (typeof bubble.fontRatio === 'number' && bubble.fontRatio > 0) {
-      return Math.round(Math.min(Math.max(bubble.fontRatio * renderedHeight, 6), 42));
-    }
-    const area = width * height;
-    const charCount = Math.max(bubble.translatedText.length, 1);
-    const estimate = Math.sqrt((area * 0.72) / (charCount * 0.65));
-    return Math.round(Math.min(Math.max(estimate, 7), 28));
-  }, [width, height, renderedHeight, bubble.fontRatio, bubble.translatedText]);
+  const textStyle = useMemo(
+    () =>
+      resolveFontStyle(
+        bubbleStyle === 'autoMatch' ? bubble.fontWeight : undefined,
+        resolvedColors.bg,
+        resolvedColors.fg,
+      ),
+    [bubbleStyle, bubble.fontWeight, resolvedColors.bg, resolvedColors.fg],
+  );
 
-  // Infer font style (bold shout/SFX vs italic whisper/thought vs normal dialogue)
-  const textStyleVariant = useMemo(() => {
-    const orig = bubble.originalText || '';
-    const trans = bubble.translatedText || '';
-    const isLargeOrShout =
-      (typeof bubble.fontRatio === 'number' && bubble.fontRatio > 0.032) ||
-      /[!！]{1,}|[?？][!！]/.test(orig) ||
-      (trans.length > 2 && trans === trans.toUpperCase() && /[A-Z]/.test(trans));
-    const isWhisperOrThought =
-      !isLargeOrShout &&
-      ((typeof bubble.fontRatio === 'number' && bubble.fontRatio < 0.014) ||
-        /^\(.*\)$|^[（(].*[）)]$|\.{3}|…|~/.test(orig));
-
-    if (isLargeOrShout) {
-      return {fontWeight: '900' as const, fontStyle: 'normal' as const, letterSpacing: 0.25};
-    }
-    if (isWhisperOrThought) {
-      return {fontWeight: '500' as const, fontStyle: 'italic' as const, letterSpacing: -0.1};
-    }
-    return {fontWeight: '600' as const, fontStyle: 'normal' as const, letterSpacing: -0.15};
-  }, [bubble.fontRatio, bubble.originalText, bubble.translatedText]);
-
-  const lineHeight = Math.round(fontSize * 1.12);
+  const fontSize = useMemo(
+    () =>
+      layout.fittedFontSize ||
+      fitFontSizeToBox(
+        bubble.translatedText,
+        Math.max(1, layout.mask.width - 2),
+        Math.max(1, layout.mask.height - 1),
+        layout.preferredFontSize,
+      ),
+    [
+      bubble.translatedText,
+      layout.fittedFontSize,
+      layout.mask.width,
+      layout.mask.height,
+      layout.preferredFontSize,
+    ],
+  );
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.92}
-      onPress={() => onPress(bubble)}
-      style={[
-        styles.speechBubble,
-        {
-          left,
-          top,
-          width,
-          height,
-          borderRadius,
-          backgroundColor: resolvedColors.bg,
-        },
-      ]}>
-      <AppText
-        role="labelSmall"
-        adjustsFontSizeToFit
-        minimumFontScale={0.35}
+    <>
+      {/* Soft feathered edge behind the mask so it blends into the artwork. */}
+      <View
+        pointerEvents="none"
         style={[
-          styles.bubbleText,
-          textStyleVariant,
+          styles.maskFeather,
           {
-            color: resolvedColors.fg,
-            fontSize,
-            lineHeight,
+            left: layout.mask.left - 2,
+            top: layout.mask.top - 2,
+            width: layout.mask.width + 4,
+            height: layout.mask.height + 4,
+            backgroundColor: resolvedColors.bg,
+            borderRadius: layout.borderRadius + 2,
+          },
+        ]}
+      />
+      <TouchableOpacity
+        activeOpacity={0.94}
+        accessibilityRole="button"
+        accessibilityLabel={`Translated bubble: ${bubble.translatedText}`}
+        accessibilityHint="Opens the full translation and retry options"
+        onPress={() => onPress(bubble)}
+        style={[
+          styles.speechBubble,
+          {
+            left: layout.mask.left,
+            top: layout.mask.top,
+            width: layout.mask.width,
+            height: layout.mask.height,
+            backgroundColor: resolvedColors.bg,
+            borderRadius: layout.borderRadius,
           },
         ]}>
-        {bubble.translatedText}
-      </AppText>
-    </TouchableOpacity>
+        <AppText
+          allowFontScaling={false}
+          style={[
+            styles.bubbleText,
+            {
+              color: textStyle.color,
+              fontSize,
+              lineHeight: Math.round(fontSize * 1.14),
+              fontWeight: textStyle.fontWeight,
+              fontStyle: textStyle.fontStyle,
+              textShadowColor: textStyle.textShadowColor,
+              textShadowRadius: textStyle.textShadowRadius,
+              textShadowOffset: textStyle.textShadowOffset,
+            },
+          ]}>
+          {bubble.translatedText}
+        </AppText>
+        {layout.needsExpand && (
+          <View pointerEvents="none" style={styles.expandHint}>
+            <MaterialCommunityIcons name="arrow-expand" size={8} color={textStyle.color} />
+          </View>
+        )}
+      </TouchableOpacity>
+    </>
   );
 });
 
@@ -138,8 +184,15 @@ export const TranslatedBubbleOverlay: React.FC<TranslatedBubbleOverlayProps> = R
   visible = true,
   bubbleStyle,
   onRetryBubble,
+  contentFit = 'fill',
+  imageAspectRatio,
+  imageInset = 0,
 }) => {
   const effectiveBubbleStyle = bubbleStyle || settingsStorage.getTranslationBubbleStyle();
+  const layoutOptions = useMemo<OverlayLayoutOptions>(
+    () => ({contentFit, imageAspectRatio, imageInset}),
+    [contentFit, imageAspectRatio, imageInset],
+  );
   const [selectedBubble, setSelectedBubble] = useState<TranslatedBubble | null>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
 
@@ -175,6 +228,7 @@ export const TranslatedBubbleOverlay: React.FC<TranslatedBubbleOverlayProps> = R
           renderedHeight={renderedHeight}
           bubbleStyle={effectiveBubbleStyle}
           onPress={handleBubblePress}
+          layoutOptions={layoutOptions}
         />
       ))}
 
@@ -212,10 +266,13 @@ export const TranslatedBubbleOverlay: React.FC<TranslatedBubbleOverlayProps> = R
               {/* Translated Text */}
               <View style={styles.textSection}>
                 <AppText role="labelSmall" style={styles.sectionLabel}>
-                  UNCENSORED ENGLISH
+                  TRANSLATION
                 </AppText>
                 <AppText role="bodyMedium" style={styles.translatedFullText}>
                   {selectedBubble.translatedText}
+                </AppText>
+                <AppText role="labelSmall" style={styles.expandedHint}>
+                  Full-size readable view. Use Retry if the replacement looks wrong.
                 </AppText>
               </View>
 
@@ -261,17 +318,29 @@ const styles = StyleSheet.create({
     position: 'absolute',
     backgroundColor: '#FAF9F6',
     borderRadius: 4,
-    paddingHorizontal: 2,
-    paddingVertical: 1,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  maskFeather: {
+    position: 'absolute',
+    opacity: 0.42,
+  },
+  expandHint: {
+    position: 'absolute',
+    right: 1,
+    bottom: 1,
+    opacity: 0.85,
   },
   bubbleText: {
     color: '#111115',
-    fontWeight: '700',
+    fontWeight: '400',
     textAlign: 'center',
     textAlignVertical: 'center',
-    letterSpacing: -0.15,
+    letterSpacing: 0,
+    includeFontPadding: false,
   },
   modalBackdrop: {
     flex: 1,
@@ -321,8 +390,14 @@ const styles = StyleSheet.create({
   },
   translatedFullText: {
     color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 16,
+    lineHeight: 22,
     fontWeight: '600',
+  },
+  expandedHint: {
+    color: '#A1A1AA',
+    fontSize: 9,
+    marginTop: 6,
   },
   actionRow: {
     flexDirection: 'row',

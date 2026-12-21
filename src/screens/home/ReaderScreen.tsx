@@ -34,7 +34,6 @@ import {
   comicPreferencesStorage,
   toInternalReadingMode,
   fromInternalReadingMode,
-  toInternalOrientation,
   fromInternalOrientation,
   toInternalPageFit,
   fromInternalPageFit,
@@ -279,6 +278,8 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   const currentPageIndexRef = useRef<number>(currentPageIndex);
   currentPageIndexRef.current = currentPageIndex;
   const userToggledTranslateRef = useRef<boolean>(false);
+  const translationConfigRef = useRef<string>('');
+  const [translationConfigVersion, setTranslationConfigVersion] = useState(0);
 
   useEffect(() => {
     return mangaTranslatorEngine.subscribeEngineState((state) => {
@@ -296,6 +297,19 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     useCallback(() => {
       const refreshed = getEffectiveSettings();
       const autoStart = settingsStorage.isAutoStartReaderTranslatorEnabled();
+      // If the user changed target/source language in Settings while the
+      // reader stayed mounted, drop stale overlays and re-run translation
+      // with the new configuration instead of keeping old-language bubbles.
+      const configKey = `${settingsStorage.getTranslationTargetLang()}|${settingsStorage.getTranslationSourceLang()}`;
+      if (translationConfigRef.current && translationConfigRef.current !== configKey) {
+        setPageTranslations({});
+        setTranslationConfigVersion(v => v + 1);
+        const activeChapter = chapterLinkRef.current;
+        if (activeChapter) {
+          mangaTranslatorEngine.cancelChapterTranslations(activeChapter);
+        }
+      }
+      translationConfigRef.current = configKey;
       setSettings(prev => ({
         ...refreshed,
         orientationMode: prev.orientationMode || 'portrait',
@@ -324,6 +338,8 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
 
   const currentChapter: EpisodeLink | undefined = episodeList[currentChapterIndex];
   const chapterLink = currentChapter?.link || '';
+  const chapterLinkRef = useRef(chapterLink);
+  chapterLinkRef.current = chapterLink;
   const chapterTitle = currentChapter?.title || secondaryTitle || `Chapter ${currentChapterIndex + 1}`;
 
   // Reset load progress when the chapter (or a manual reload) changes.
@@ -881,6 +897,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
 
       const page = pages[pageIdx];
       const configuredSource = settingsStorage.getTranslationSourceLang();
+      const requestConfig = `${settingsStorage.getTranslationTargetLang()}|${configuredSource}`;
       const sourceLangMap: Record<string, any> = {
         ja: 'jpn',
         ko: 'kor',
@@ -898,7 +915,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
             );
 
       // Check instant MMKV cache first (0ms)
-      const cached = mangaTranslatorEngine.getCachedPageTranslation(chapterLink, pageIdx);
+      const cached = mangaTranslatorEngine.getCachedPageTranslation(chapterLink, pageIdx, page.imageUrl);
       if (cached && cached.status !== 'error') {
         setPageTranslations(prev => (prev[pageIdx] === cached ? prev : {...prev, [pageIdx]: cached}));
         return;
@@ -915,6 +932,10 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
           page.headers,
         );
         if (result) {
+          // Ignore late results from an old chapter or old language config.
+          if (chapterLinkRef.current !== chapterLink) return;
+          const currentConfig = `${settingsStorage.getTranslationTargetLang()}|${settingsStorage.getTranslationSourceLang()}`;
+          if (currentConfig !== requestConfig) return;
           setPageTranslations(prev => ({...prev, [pageIdx]: result}));
           if (result.status === 'error' && pageIdx === currentPageIndexRef.current) {
             const now = Date.now();
@@ -956,7 +977,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     if (currentPageIndex + 2 < pages.length) {
       triggerPageTranslation(currentPageIndex + 2);
     }
-  }, [translateEnabled, currentPageIndex, pages, triggerPageTranslation]);
+  }, [translateEnabled, currentPageIndex, pages, triggerPageTranslation, translationConfigVersion]);
 
   // Toggle Live Translate
   const handleToggleTranslate = useCallback(() => {
@@ -980,7 +1001,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   const handleRetryTranslation = useCallback(
     (pageIdx: number) => {
       if (!chapterLink) return;
-      mangaTranslatorEngine.clearPageTranslation(chapterLink, pageIdx);
+      mangaTranslatorEngine.clearPageTranslation(chapterLink, pageIdx, pages[pageIdx]?.imageUrl);
       setPageTranslations(prev => {
         const copy = {...prev};
         delete copy[pageIdx];

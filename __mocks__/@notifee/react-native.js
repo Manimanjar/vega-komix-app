@@ -8,6 +8,7 @@ const notifeeMock = {
   requestPermission: jest.fn(async () => ({authorizationStatus: 1})),
   onForegroundEvent: jest.fn(() => () => {}),
   onBackgroundEvent: jest.fn(),
+  getInitialNotification: jest.fn(async () => null),
 };
 
 module.exports = {

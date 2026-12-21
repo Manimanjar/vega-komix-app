@@ -1,4 +1,5 @@
 import {mangaTranslatorEngine} from '../src/lib/translator/mangaTranslatorEngine';
+import {settingsStorage} from '../src/lib/storage';
 
 describe('translateTitle', () => {
   let bubblesSpy: jest.SpyInstance;
@@ -75,5 +76,33 @@ describe('translateTitle', () => {
     expect(result.status).toBe('unchanged');
     expect(result.translated).toBe('');
     expect(bubblesSpy).not.toHaveBeenCalled();
+  });
+
+  it('isolates cached titles by target and source language settings', async () => {
+    const prevTarget = settingsStorage.getTranslationTargetLang();
+    const prevSource = settingsStorage.getTranslationSourceLang();
+    const title = `Cache Isolation Title ${Date.now()}`;
+    try {
+      settingsStorage.setTranslationTargetLang('en');
+      settingsStorage.setTranslationSourceLang('auto');
+      bubblesSpy.mockResolvedValue(['English Title']);
+      const first = await mangaTranslatorEngine.translateTitle(title);
+      expect(first.translated).toBe('English Title');
+
+      settingsStorage.setTranslationTargetLang('es');
+      bubblesSpy.mockResolvedValue(['Titulo en Espanol']);
+      const second = await mangaTranslatorEngine.translateTitle(title);
+      expect(second.translated).toBe('Titulo en Espanol');
+
+      settingsStorage.setTranslationTargetLang('en');
+      settingsStorage.setTranslationSourceLang('ja');
+      bubblesSpy.mockResolvedValue(['Source Changed Title']);
+      const third = await mangaTranslatorEngine.translateTitle(title);
+      expect(third.translated).toBe('Source Changed Title');
+      expect(bubblesSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      settingsStorage.setTranslationTargetLang(prevTarget);
+      settingsStorage.setTranslationSourceLang(prevSource);
+    }
   });
 });

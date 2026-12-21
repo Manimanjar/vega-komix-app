@@ -78,7 +78,7 @@ describe('Step 16: Front-End Verification Suite', () => {
 
     expect(coContent).toContain('Start Reading');
     expect(coContent).toContain('Library');
-    expect(coContent).toContain('WebView');
+    expect(coContent).toContain('Start Over');
     expect(clContent).toContain("justifyContent: 'space-between'");
   });
 
