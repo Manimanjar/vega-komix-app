@@ -340,7 +340,7 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                     }
                 } else {
                     // Fallback for formats BitmapRegionDecoder cannot open.
-                    val bitmap = decodeBoundedBitmap(bytes, MAX_NORMAL_SIDE)
+                    val bitmap = decodeBoundedBitmap(bytes, MAX_NORMAL_SIDE.toInt())
                     if (bitmap == null) {
                         promise.reject("OCR_DECODE_FAILED", "Failed to decode bitmap for OCR")
                         return@execute
