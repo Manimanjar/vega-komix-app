@@ -13,6 +13,7 @@ import {
   fetchJsonWithTimeout,
   translateSingleGtx,
   translateSingleClients5,
+  translateBatchClients5,
   translateSingleMyMemory,
   translateViaCustomEndpoint,
 } from './translationProviders';
@@ -123,6 +124,24 @@ function normalizeWeight(weights: BubbleFontWeight[]): BubbleFontWeight | undefi
   return 'regular';
 }
 
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  const safeLimit = Math.max(1, Math.min(limit, items.length || 1));
+  const runners = Array.from({length: Math.min(safeLimit, items.length)}, async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await worker(items[index]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 export interface TitleTranslationResult {
   original: string;
   translated: string;
@@ -158,6 +177,11 @@ class MangaTranslatorEngine {
   private activeTitleTranslations = 0;
   private titleQueue: Array<() => void> = [];
   private romajiCache = new Map<string, string>();
+  // Once a chapter's script is known (from the first successful page), later
+  // pages can use the matching single ML Kit recognizer instead of running
+  // all four auto models on every page. Cleared for a chapter if an OCR pass
+  // comes back empty so a wrong guess never sticks.
+  private chapterScriptHints = new Map<string, 'jpn' | 'kor' | 'chs' | 'eng'>();
   private statusListeners = new Set<(status: TranslationStatus, pageIndex?: number) => void>();
   private engineStateListeners = new Set<(state: TranslationEngineState) => void>();
   private currentStatus: TranslationStatus = 'idle';
@@ -545,7 +569,12 @@ class MangaTranslatorEngine {
     headers?: Record<string, string>,
     naturalWidth?: number,
     naturalHeight?: number,
-  ): Promise<{lines: RawLineBlock[]; succeeded: boolean; errorReason?: string}> {
+  ): Promise<{
+    lines: RawLineBlock[];
+    succeeded: boolean;
+    errorReason?: string;
+    scriptUsed?: 'jpn' | 'kor' | 'chs' | 'eng';
+  }> {
     const ocrModule = (NativeModules as any)?.VegaMangaOcr;
     if (!ocrModule || typeof ocrModule.recognizeTextAndColors !== 'function') {
       return {lines: [], succeeded: false, errorReason: 'ML Kit native module unavailable'};
@@ -561,6 +590,17 @@ class MangaTranslatorEngine {
       const imgW = Number(res?.width) || 0;
       const imgH = Number(res?.height) || 0;
       const lines = Array.isArray(res?.lines) ? res.lines : [];
+      const scriptRaw = String(res?.scriptUsed || '').toLowerCase();
+      const scriptUsed: 'jpn' | 'kor' | 'chs' | 'eng' | undefined =
+        scriptRaw === 'japanese' || scriptRaw === 'jpn'
+          ? 'jpn'
+          : scriptRaw === 'korean' || scriptRaw === 'kor'
+            ? 'kor'
+            : scriptRaw === 'chinese' || scriptRaw === 'chs'
+              ? 'chs'
+              : scriptRaw === 'latin' || scriptRaw === 'eng'
+                ? 'eng'
+                : undefined;
       if (imgW <= 0 || imgH <= 0) {
         return {lines: [], succeeded: false, errorReason: 'ML Kit returned invalid image dimensions'};
       }
@@ -597,7 +637,7 @@ class MangaTranslatorEngine {
         });
       }
 
-      return {lines: rawLines, succeeded: true};
+      return {lines: rawLines, succeeded: true, scriptUsed};
     } catch (err: any) {
       const code = err?.code ? `${err.code}: ` : '';
       return {
@@ -634,7 +674,12 @@ class MangaTranslatorEngine {
     languageHint: 'auto' | 'jpn' | 'kor' | 'chs' | 'eng' | 'spa' | 'fre' | 'ger' | 'rus' | 'por' | 'ita' = 'auto',
     signal?: AbortSignal,
     headers?: Record<string, string>,
-  ): Promise<{lines: RawLineBlock[]; ocrEngine: 'mlKit' | 'ocrSpace'; fallbackNotice?: string}> {
+  ): Promise<{
+    lines: RawLineBlock[];
+    ocrEngine: 'mlKit' | 'ocrSpace';
+    fallbackNotice?: string;
+    scriptUsed?: 'jpn' | 'kor' | 'chs' | 'eng';
+  }> {
     if (!imageUrl) return {lines: [], ocrEngine: 'mlKit'};
 
     const cleanUrl = autoDomainResolver.rewriteUrlWithResolvedDomain(imageUrl);
@@ -657,7 +702,11 @@ class MangaTranslatorEngine {
       if (signal?.aborted) return {lines: [], ocrEngine: 'mlKit'};
 
       if (mlRes.succeeded && mlRes.lines.length > 0) {
-        return {lines: mlRes.lines, ocrEngine: 'mlKit'};
+        return {
+          lines: mlRes.lines,
+          ocrEngine: 'mlKit',
+          scriptUsed: mlRes.scriptUsed,
+        };
       }
 
       if (mlRes.succeeded && mlRes.lines.length === 0) {
@@ -1152,6 +1201,7 @@ class MangaTranslatorEngine {
     }));
 
     const prepared: PreparedTranslationItem[] = [];
+    const romajiItems: PreparedTranslationItem[] = [];
     for (let i = 0; i < bubbles.length; i++) {
       if (signal?.aborted) break;
       const original = (bubbles[i].text || '').trim();
@@ -1198,25 +1248,6 @@ class MangaTranslatorEngine {
       } else {
         sl = detectedCode !== 'auto' ? detectedCode : 'auto';
       }
-      if (isRomaji && selectedEngine !== 'customLlm') {
-        const converted = await this.convertRomajiToJapanese(original, signal);
-        if (converted) {
-          apiText = converted;
-          sl = 'ja';
-          if (targetCode === 'ja') {
-            out[i] = {
-              text: converted,
-              detectedLang: 'ja',
-              isRomaji: true,
-              engineUsed: 'googleGtx',
-              failed: false,
-            };
-            continue;
-          }
-        } else {
-          sl = 'ja';
-        }
-      }
       const contextBefore: string[] = [];
       for (let j = i - 1; j >= 0 && contextBefore.length < 2; j--) {
         const neighbor = (bubbles[j]?.text || '').trim();
@@ -1227,7 +1258,7 @@ class MangaTranslatorEngine {
         const neighbor = (bubbles[j]?.text || '').trim();
         if (neighbor) contextAfter.push(neighbor);
       }
-      prepared.push({
+      const item: PreparedTranslationItem = {
         index: i,
         original,
         apiText,
@@ -1235,7 +1266,46 @@ class MangaTranslatorEngine {
         isRomaji,
         contextBefore,
         contextAfter,
+      };
+      prepared.push(item);
+      if (isRomaji && selectedEngine !== 'customLlm') {
+        romajiItems.push(item);
+      }
+    }
+
+    // Convert romaji lines to Japanese in parallel (bounded) instead of one
+    // serial Input Tools round-trip per bubble.
+    if (romajiItems.length > 0 && !signal?.aborted) {
+      const conversions = await mapWithConcurrency(
+        romajiItems,
+        4,
+        item => this.convertRomajiToJapanese(item.original, signal),
+      );
+      const directTargetItems = new Set<PreparedTranslationItem>();
+      romajiItems.forEach((item, idx) => {
+        const converted = conversions[idx];
+        if (converted) {
+          item.apiText = converted;
+          item.sl = 'ja';
+          if (targetCode === 'ja') {
+            out[item.index] = {
+              text: converted,
+              detectedLang: 'ja',
+              isRomaji: true,
+              engineUsed: 'googleGtx',
+              failed: false,
+            };
+            directTargetItems.add(item);
+          }
+        } else {
+          item.sl = 'ja';
+        }
       });
+      if (directTargetItems.size > 0) {
+        for (let i = prepared.length - 1; i >= 0; i--) {
+          if (directTargetItems.has(prepared[i])) prepared.splice(i, 1);
+        }
+      }
     }
 
     // Optional custom endpoint override (only when customLlm is selected).
@@ -1432,9 +1502,69 @@ class MangaTranslatorEngine {
     unresolved.sort((a, b) => prepared.indexOf(a) - prepared.indexOf(b));
 
     let fallbackNoticeEmitted = false;
-    for (let start = 0; start < unresolved.length; start += TRANSLATION_CONCURRENCY) {
+
+    // Fast batched fallback through the clients5 mirror. A single request can
+    // translate several unresolved lines without newline-split ambiguity,
+    // instead of paying one timeout per bubble when GTX is throttled.
+    const unresolvedChunks: Array<{
+      sl: string;
+      items: PreparedTranslationItem[];
+      chars: number;
+    }> = [];
+    for (const item of unresolved) {
+      const apiLength = item.apiText.length;
+      const current = unresolvedChunks[unresolvedChunks.length - 1];
+      if (
+        current &&
+        current.sl === item.sl &&
+        current.items.length < TRANSLATION_BATCH_SIZE &&
+        current.chars + apiLength <= TRANSLATION_BATCH_MAX_CHARS
+      ) {
+        current.items.push(item);
+        current.chars += apiLength;
+      } else {
+        unresolvedChunks.push({sl: item.sl, items: [item], chars: apiLength});
+      }
+    }
+    const batchResolved = new Set<PreparedTranslationItem>();
+    for (let start = 0; start < unresolvedChunks.length; start += TRANSLATION_CONCURRENCY) {
       if (signal?.aborted) break;
-      const slice = unresolved.slice(start, start + TRANSLATION_CONCURRENCY);
+      const group = unresolvedChunks.slice(start, start + TRANSLATION_CONCURRENCY);
+      await Promise.all(
+        group.map(async chunk => {
+          if (chunk.items.length <= 1) return;
+          const lines = chunk.items.map(item =>
+            item.apiText.replace(/[\r\n]+/g, ' ').trim(),
+          );
+          const batch = await translateBatchClients5(lines, chunk.sl, targetCode, signal);
+          if (!batch || batch.length !== chunk.items.length) return;
+          chunk.items.forEach((item, idx) => {
+            const localIndex = prepared.indexOf(item);
+            const translated = (batch[idx] || '').trim();
+            if (localIndex < 0 || !translated) return;
+            if (!fallbackNoticeEmitted) {
+              fallbackNoticeEmitted = true;
+              this.emitEngineState({
+                translateEngine: 'googleGtx',
+                fallbackNotice: 'Google GTX throttled -> Switched to Google Chrome Mirror',
+              });
+            }
+            results[localIndex] = {
+              text: translated,
+              isRomaji: item.isRomaji,
+              engineUsed: 'googleGtx',
+              failed: false,
+            };
+            batchResolved.add(item);
+          });
+        }),
+      );
+    }
+
+    const remaining = unresolved.filter(item => !batchResolved.has(item));
+    for (let start = 0; start < remaining.length; start += TRANSLATION_CONCURRENCY) {
+      if (signal?.aborted) break;
+      const slice = remaining.slice(start, start + TRANSLATION_CONCURRENCY);
       await Promise.all(
         slice.map(async item => {
           const localIndex = prepared.indexOf(item);
@@ -1619,17 +1749,37 @@ class MangaTranslatorEngine {
       }
 
       // Stage 1: OCR + color sampling
+      const configuredHint = languageHint;
+      let effectiveHint: typeof languageHint = languageHint;
+      if (configuredHint === 'auto') {
+        const learned = this.chapterScriptHints.get(chapterId);
+        if (learned) effectiveHint = learned;
+      }
       const ocrMeta = await this.extractOcrWithMeta(
         imageUrl,
         naturalWidth,
         naturalHeight,
-        languageHint,
+        effectiveHint,
         controller.signal,
         headers,
       );
 
       if (controller.signal.aborted) {
         throw new Error('Translation aborted');
+      }
+
+      if (configuredHint === 'auto') {
+        if (ocrMeta.lines.length > 0 && ocrMeta.scriptUsed) {
+          if (this.chapterScriptHints.size >= 64) {
+            const oldest = this.chapterScriptHints.keys().next().value;
+            if (oldest !== undefined) this.chapterScriptHints.delete(oldest);
+          }
+          this.chapterScriptHints.set(chapterId, ocrMeta.scriptUsed);
+        } else if (ocrMeta.lines.length === 0) {
+          // An empty pass could mean the remembered script hint was wrong;
+          // drop it so the next page falls back to full auto detection.
+          this.chapterScriptHints.delete(chapterId);
+        }
       }
 
       if (ocrMeta.lines.length === 0) {

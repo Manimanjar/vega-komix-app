@@ -77,6 +77,7 @@ import {
   type TranslationStatus,
 } from '../../lib/translator/mangaTranslatorEngine';
 import {needsTitleTranslation} from '../../lib/translator/titleTranslator';
+import {TranslationPrefetcher} from '../../lib/translator/translationPrefetcher';
 import {isTV} from '../../lib/tv';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Player'>;
@@ -280,6 +281,23 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   const userToggledTranslateRef = useRef<boolean>(false);
   const translationConfigRef = useRef<string>('');
   const [translationConfigVersion, setTranslationConfigVersion] = useState(0);
+  const translateEnabledRef = useRef<boolean>(translateEnabled);
+  translateEnabledRef.current = translateEnabled;
+  const triggerPageTranslationRef = useRef<
+    (pageIdx: number, forceRetry?: boolean) => Promise<void>
+  >(async () => {});
+  const autoRetriedErrorKeysRef = useRef<Set<string>>(new Set());
+  const prefetcherRef = useRef<TranslationPrefetcher | null>(null);
+  if (!prefetcherRef.current) {
+    prefetcherRef.current = new TranslationPrefetcher({
+      translate: pageIdx => triggerPageTranslationRef.current(pageIdx, false),
+      shouldPrefetch: pageIdx => {
+        const status = pageTranslationsRef.current[pageIdx]?.status;
+        return status !== 'translated' && status !== 'empty' && status !== 'error';
+      },
+      isEnabled: () => translateEnabledRef.current,
+    });
+  }
 
   useEffect(() => {
     return mangaTranslatorEngine.subscribeEngineState((state) => {
@@ -303,6 +321,8 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       const configKey = `${settingsStorage.getTranslationTargetLang()}|${settingsStorage.getTranslationSourceLang()}`;
       if (translationConfigRef.current && translationConfigRef.current !== configKey) {
         setPageTranslations({});
+        prefetcherRef.current?.reset();
+        autoRetriedErrorKeysRef.current.clear();
         setTranslationConfigVersion(v => v + 1);
         const activeChapter = chapterLinkRef.current;
         if (activeChapter) {
@@ -952,32 +972,59 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     },
     [pages, chapterLink, primaryTitle, secondaryTitle],
   );
+  triggerPageTranslationRef.current = triggerPageTranslation;
 
   // Cancel in-flight chapter translations only when chapter changes or screen unmounts
   useEffect(() => {
     setPageTranslations({});
+    prefetcherRef.current?.reset();
+    autoRetriedErrorKeysRef.current.clear();
     shownFallbackNoticesRef.current.clear();
     lastErrorToastAtRef.current = 0;
     return () => {
+      prefetcherRef.current?.reset();
       if (chapterLink) {
         mangaTranslatorEngine.cancelChapterTranslations(chapterLink);
       }
     };
   }, [chapterLink]);
 
-  // Live Translate auto-trigger: translate current page immediately and next 2 pages in background
+  // Live Translate: translate current page immediately, then pre-translate
+  // upcoming pages sequentially so the next page is already ready on swipe.
   useEffect(() => {
-    if (!translateEnabled || pages.length === 0) return;
-
-    triggerPageTranslation(currentPageIndex);
-
-    if (currentPageIndex + 1 < pages.length) {
-      triggerPageTranslation(currentPageIndex + 1);
+    const prefetcher = prefetcherRef.current;
+    if (!translateEnabled || pages.length === 0) {
+      prefetcher?.reset();
+      return;
     }
-    if (currentPageIndex + 2 < pages.length) {
-      triggerPageTranslation(currentPageIndex + 2);
+
+    const configKey = `${settingsStorage.getTranslationTargetLang()}|${settingsStorage.getTranslationSourceLang()}`;
+    const errorKey = `${chapterLink}|${configKey}|${currentPageIndex}`;
+    const currentState = pageTranslationsRef.current[currentPageIndex];
+    let forceRetry = false;
+    if (currentState?.status === 'error' && !autoRetriedErrorKeysRef.current.has(errorKey)) {
+      // A background prefetch may have failed transiently; retry the page once
+      // when the reader actually lands on it.
+      autoRetriedErrorKeysRef.current.add(errorKey);
+      forceRetry = true;
+      setPageTranslations(prev => {
+        if (prev[currentPageIndex]?.status !== 'error') return prev;
+        const copy = {...prev};
+        delete copy[currentPageIndex];
+        return copy;
+      });
     }
-  }, [translateEnabled, currentPageIndex, pages, triggerPageTranslation, translationConfigVersion]);
+
+    const currentJob = triggerPageTranslation(currentPageIndex, forceRetry);
+    prefetcher?.setWindow(currentPageIndex, pages.length, currentJob);
+  }, [
+    translateEnabled,
+    currentPageIndex,
+    pages,
+    triggerPageTranslation,
+    translationConfigVersion,
+    chapterLink,
+  ]);
 
   // Toggle Live Translate
   const handleToggleTranslate = useCallback(() => {

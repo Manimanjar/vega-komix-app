@@ -120,9 +120,10 @@ export async function fetchJsonWithTimeout(
       lastError = err;
       if (outerSignal?.aborted || attempt >= maxAttempts) throw err;
       const isAbort = err?.name === 'AbortError';
+      const isParseError = err instanceof SyntaxError || err?.name === 'SyntaxError';
       const canRetry =
         err?.retryable === true ||
-        (err?.retryable === undefined && !isAbort) ||
+        (err?.retryable === undefined && !isAbort && !isParseError) ||
         isAbort;
       if (!canRetry) throw err;
     } finally {
@@ -149,7 +150,7 @@ export async function translateSingleGtx(
     const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(
       sl || 'auto',
     )}&tl=${encodeURIComponent(tl || 'en')}&dt=t&q=${encodeURIComponent(clean)}`;
-    const data = await fetchJsonWithTimeout(gtxUrl, {method: 'GET'}, 6000, signal);
+    const data = await fetchJsonWithTimeout(gtxUrl, {method: 'GET'}, 4500, signal);
     const detectedLang = typeof data?.[2] === 'string' ? data[2] : undefined;
     if (Array.isArray(data?.[0])) {
       let merged = '';
@@ -168,6 +169,18 @@ export async function translateSingleGtx(
   return null;
 }
 
+function extractClients5Text(item: any): string | null {
+  if (typeof item === 'string' && item.trim()) return item.trim();
+  if (Array.isArray(item)) {
+    const first = item[0];
+    if (typeof first === 'string' && first.trim()) return first.trim();
+    if (Array.isArray(first) && typeof first[0] === 'string' && first[0].trim()) {
+      return first[0].trim();
+    }
+  }
+  return null;
+}
+
 export async function translateSingleClients5(
   text: string,
   sl: string,
@@ -180,19 +193,46 @@ export async function translateSingleClients5(
     const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(
       sl || 'auto',
     )}&tl=${encodeURIComponent(tl || 'en')}&q=${encodeURIComponent(clean)}`;
-    const data = await fetchJsonWithTimeout(url, {method: 'GET'}, 5500, signal);
+    const data = await fetchJsonWithTimeout(url, {method: 'GET'}, 4000, signal);
     if (Array.isArray(data)) {
-      if (typeof data[0] === 'string' && data[0].trim()) {
-        return data[0].trim();
-      }
-      if (Array.isArray(data[0])) {
-        const first = data[0][0];
-        if (typeof first === 'string' && first.trim()) {
-          return first.trim();
-        }
-        if (Array.isArray(first) && typeof first[0] === 'string' && first[0].trim()) {
-          return first[0].trim();
-        }
+      const extracted = extractClients5Text(data[0] ?? data);
+      if (extracted) return extracted;
+    }
+  } catch {}
+  return null;
+}
+
+/**
+ * Batch translate multiple lines through the Chrome clients5 mirror using
+ * repeated `q` parameters. It returns one string per input line, so there is
+ * no newline-splitting ambiguity, and it is much faster than N separate
+ * fallback requests when GTX is throttled.
+ */
+export async function translateBatchClients5(
+  texts: string[],
+  sl: string,
+  tl: string,
+  signal?: AbortSignal,
+): Promise<string[] | null> {
+  const clean = (texts || []).map(t => (t || '').trim());
+  if (clean.length === 0) return [];
+  if (clean.some(t => !t)) return null;
+  if (clean.length === 1) {
+    const single = await translateSingleClients5(clean[0], sl, tl, signal);
+    return single ? [single] : null;
+  }
+  try {
+    const query = clean
+      .map(t => `&q=${encodeURIComponent(t.replace(/[\r\n]+/g, ' '))}`)
+      .join('');
+    const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(
+      sl || 'auto',
+    )}&tl=${encodeURIComponent(tl || 'en')}${query}`;
+    const data = await fetchJsonWithTimeout(url, {method: 'GET'}, 4000, signal);
+    if (Array.isArray(data) && data.length === clean.length) {
+      const out = data.map(extractClients5Text);
+      if (out.every((t): t is string => Boolean(t))) {
+        return out as string[];
       }
     }
   } catch {}
@@ -215,7 +255,7 @@ export async function translateSingleMyMemory(
     const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
       clean,
     )}&langpair=${encodeURIComponent(`${source}|${target}`)}`;
-    const data = await fetchJsonWithTimeout(url, {method: 'GET'}, 5500, signal);
+    const data = await fetchJsonWithTimeout(url, {method: 'GET'}, 4500, signal);
     if (data?.responseStatus && Number(data.responseStatus) !== 200) return null;
     const translated = data?.responseData?.translatedText;
     if (typeof translated !== 'string') return null;
@@ -265,9 +305,9 @@ export async function translateViaCustomEndpoint(
       {
         role: 'system',
         content:
-          `You are a faithful manga translator. Translate each item.text from the JSON array into ${targetName} with 100% fidelity. ` +
-          'Use contextBefore/contextAfter (surrounding speech bubbles) only to resolve pronouns, names and tone; never merge items or add commentary. ' +
-          'Leave natural English dialogue unchanged when the target is English. ' +
+          `You are an expert manga/manhwa translator. Translate each item.text into ${targetName} so it reads like a professional official release: natural, concise spoken dialogue that fits inside a speech bubble, while preserving meaning, tone, names, honorifics and punctuation. ` +
+          'Use item.contextBefore/item.contextAfter (neighboring speech bubbles) to resolve pronouns, speaker tone, names and continuity. Translate each item independently; never merge items, repeat text, or add commentary/notes. Preserve intentional line breaks inside an item. ' +
+          'Leave natural English dialogue unchanged when the target is natural English. ' +
           'Return strictly a JSON array of strings ordered by item.index, matching the exact input length.',
       },
       {

@@ -33,6 +33,7 @@ import java.io.InputStream
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -72,6 +73,10 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
     private val chineseRecognizer: TextRecognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     }
+
+    // Set when a recognizer await times out while its task may still be
+    // reading the tile bitmap. Such a bitmap must not be recycled early.
+    private val ocrTimedOut = ThreadLocal.withInitial { false }
 
     private data class BoxStyle(
         val bgHex: String,
@@ -147,12 +152,12 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                 var scriptUsed = "latin"
                 var processedAnyTile = false
                 var successfulTiles = 0
-                var lockedHint: String? = null
 
                 fun hintForScript(script: String): String? = when (script) {
                     "japanese" -> "jpn"
                     "korean" -> "kor"
                     "chinese" -> "chs"
+                    "latin" -> "eng"
                     else -> null
                 }
 
@@ -173,6 +178,7 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                     spec: TileSpec,
                     hint: String
                 ): TileOutcome? {
+                    ocrTimedOut.set(false)
                     try {
                         val inputImage = InputImage.fromBitmap(tileBitmap, 0)
                         val (visionText, tileScript) = runRecognizerForHint(inputImage, hint)
@@ -223,10 +229,13 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                         // other tile was recognized.
                         return null
                     } finally {
-                        try {
-                            tileBitmap.recycle()
-                        } catch (_: Exception) {
+                        if (ocrTimedOut.get() != true) {
+                            try {
+                                tileBitmap.recycle()
+                            } catch (_: Exception) {
+                            }
                         }
+                        ocrTimedOut.remove()
                     }
                 }
 
@@ -303,24 +312,34 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                             return processTile(tileBitmap, spec, hint)
                         }
 
-                        // Recognize the first tile synchronously so its script
-                        // can lock the model used for the remaining tiles.
-                        val firstSpec = specs.firstOrNull()
-                        if (firstSpec != null) {
-                            val firstOutcome = recognizeTile(firstSpec, languageHint)
-                            recordOutcome(firstOutcome)
-                            if (
-                                lockedHint == null &&
-                                languageHint.trim().lowercase() == "auto" &&
-                                firstOutcome?.hasText == true
-                            ) {
-                                lockedHint = hintForScript(firstOutcome.script)
+                        // Lock the script on the first tile that actually has
+                        // text. Blank art/title tiles in a tall webtoon strip
+                        // must not trigger several full auto-detection passes
+                        // in parallel; once a script is known, the remaining
+                        // tiles reuse that single recognizer concurrently.
+                        val restSpecs = ArrayList<TileSpec>()
+                        var lockedHint: String? = if (
+                            languageHint.trim().lowercase() == "auto"
+                        ) {
+                            null
+                        } else {
+                            languageHint.trim()
+                        }
+                        for (spec in specs) {
+                            if (lockedHint == null) {
+                                val outcome = recognizeTile(spec, "auto")
+                                recordOutcome(outcome)
+                                if (outcome?.hasText == true) {
+                                    lockedHint = hintForScript(outcome.script)
+                                }
+                            } else {
+                                restSpecs.add(spec)
                             }
                         }
 
-                        if (specs.size > 1) {
-                            val hintForRest = lockedHint ?: languageHint
-                            val futures = specs.drop(1).map { spec ->
+                        if (restSpecs.isNotEmpty()) {
+                            val hintForRest = lockedHint ?: "auto"
+                            val futures = restSpecs.map { spec ->
                                 tileExecutor.submit(Callable<TileOutcome?> { recognizeTile(spec, hintForRest) })
                             }
                             for (future in futures) {
@@ -509,9 +528,15 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
     private fun awaitTask(task: Task<Text>?, deadlineMs: Long): Text? {
         if (task == null) return null
         val remaining = deadlineMs - System.currentTimeMillis()
-        if (remaining <= 0) return null
+        if (remaining <= 0) {
+            ocrTimedOut.set(true)
+            return null
+        }
         return try {
             Tasks.await(task, max(50L, remaining), TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            ocrTimedOut.set(true)
+            null
         } catch (_: Exception) {
             null
         }
@@ -519,57 +544,73 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
 
     private fun runRecognizerForHint(image: InputImage, hint: String): Pair<Text, String> {
         val h = hint.lowercase().trim()
+        val deadline = System.currentTimeMillis() + FIXED_HINT_TIMEOUT_MS
         return when (h) {
-            "jpn", "ja", "japanese" ->
-                Pair(Tasks.await(japaneseRecognizer.process(image), 4500, TimeUnit.MILLISECONDS), "japanese")
-            "kor", "ko", "korean" ->
-                Pair(Tasks.await(koreanRecognizer.process(image), 4500, TimeUnit.MILLISECONDS), "korean")
-            "chs", "cht", "zh", "chinese" ->
-                Pair(Tasks.await(chineseRecognizer.process(image), 4500, TimeUnit.MILLISECONDS), "chinese")
-            "eng", "en", "spa", "fre", "ger", "por", "ita", "latin" ->
-                Pair(Tasks.await(latinRecognizer.process(image), 4500, TimeUnit.MILLISECONDS), "latin")
+            "jpn", "ja", "japanese" -> {
+                val res = awaitTask(startTask { japaneseRecognizer.process(image) }, deadline)
+                    ?: throw IllegalStateException("Japanese OCR failed or timed out")
+                Pair(res, "japanese")
+            }
+            "kor", "ko", "korean" -> {
+                val res = awaitTask(startTask { koreanRecognizer.process(image) }, deadline)
+                    ?: throw IllegalStateException("Korean OCR failed or timed out")
+                Pair(res, "korean")
+            }
+            "chs", "cht", "zh", "chinese" -> {
+                val res = awaitTask(startTask { chineseRecognizer.process(image) }, deadline)
+                    ?: throw IllegalStateException("Chinese OCR failed or timed out")
+                Pair(res, "chinese")
+            }
+            "eng", "en", "spa", "fre", "ger", "por", "ita", "latin" -> {
+                val res = awaitTask(startTask { latinRecognizer.process(image) }, deadline)
+                    ?: throw IllegalStateException("Latin OCR failed or timed out")
+                Pair(res, "latin")
+            }
             else -> runAutoRecognizers(image)
         }
     }
 
     private fun runAutoRecognizers(image: InputImage): Pair<Text, String> {
-        // Launch all script models together and share one 4.5s budget.
-        // The old sequential auto-detect could wait 4s + 3s + 4s = 11s on a
-        // single page before the JS layer gave up. Chinese is included so
-        // Han-only manhua pages use the Chinese recognizer, not the Japanese
-        // model's kanji guesses.
-        val deadline = System.currentTimeMillis() + 4500L
-        val jpTask = startTask { japaneseRecognizer.process(image) }
-        val krTask = startTask { koreanRecognizer.process(image) }
-        val zhTask = startTask { chineseRecognizer.process(image) }
-        val laTask = startTask { latinRecognizer.process(image) }
-
-        val jp = awaitTask(jpTask, deadline)
-        val kr = awaitTask(krTask, deadline)
-        val zh = awaitTask(zhTask, deadline)
-        val la = awaitTask(laTask, deadline)
-
+        // Kana is unambiguous Japanese, so try the Japanese model first: a
+        // Japanese page needs only one recognition pass, and we never recycle
+        // the tile bitmap while other model tasks are still reading it.
+        val jp = awaitTask(
+            startTask { japaneseRecognizer.process(image) },
+            System.currentTimeMillis() + AUTO_FIRST_PASS_TIMEOUT_MS
+        )
         val jpText = jp?.text?.trim().orEmpty()
-        val krText = kr?.text?.trim().orEmpty()
-        val zhText = zh?.text?.trim().orEmpty()
-        val laText = la?.text?.trim().orEmpty()
-
-        val hangul = countChars(krText) { it.code in 0xAC00..0xD7AF || it.code in 0x1100..0x11FF }
         val kana = countChars(jpText) { it.code in 0x3040..0x30FF }
-        val jpHan = countChars(jpText) { it.code in 0x4E00..0x9FFF || it.code in 0x3400..0x4DBF }
-        val zhHan = countChars(zhText) { it.code in 0x4E00..0x9FFF || it.code in 0x3400..0x4DBF }
-        val han = max(jpHan, zhHan)
-        val laLatin = countChars(laText) { it in 'A'..'Z' || it in 'a'..'z' }
-
-        // Kana is unambiguous Japanese. Korean needs real Hangul without
-        // being outnumbered by Han characters (guards against a few stray
-        // Hangul glyphs from the Korean model on a Chinese/Japanese page).
         if (jp != null && kana > 0) {
             return Pair(jp, "japanese")
         }
+
+        // No kana: run Korean, Chinese and Latin together under one shared
+        // budget. Chinese is included so Han-only manhua pages use the
+        // Chinese recognizer instead of Japanese kanji guesses.
+        val restDeadline = System.currentTimeMillis() + AUTO_REST_TIMEOUT_MS
+        val krTask = startTask { koreanRecognizer.process(image) }
+        val zhTask = startTask { chineseRecognizer.process(image) }
+        val laTask = startTask { latinRecognizer.process(image) }
+        val kr = awaitTask(krTask, restDeadline)
+        val zh = awaitTask(zhTask, restDeadline)
+        val la = awaitTask(laTask, restDeadline)
+
+        val krText = kr?.text?.trim().orEmpty()
+        val hangul = countChars(krText) { it.code in 0xAC00..0xD7AF || it.code in 0x1100..0x11FF }
+        val zhText = zh?.text?.trim().orEmpty()
+        val jpHan = countChars(jpText) { it.code in 0x4E00..0x9FFF || it.code in 0x3400..0x4DBF }
+        val zhHan = countChars(zhText) { it.code in 0x4E00..0x9FFF || it.code in 0x3400..0x4DBF }
+        val han = max(jpHan, zhHan)
+        val laText = la?.text?.trim().orEmpty()
+        val laLatin = countChars(laText) { it in 'A'..'Z' || it in 'a'..'z' }
+
+        // Korean needs real Hangul without being outnumbered by Han
+        // characters (guards against a few stray Hangul glyphs from the
+        // Korean model on a Chinese/Japanese page).
         if (kr != null && hangul > 0 && (han == 0 || hangul >= han)) {
             return Pair(kr, "korean")
         }
+
         // Han-only text: prefer the Chinese model when it produced at least
         // as many Han characters as the Japanese model.
         if (zh != null && zhHan > 0 && kana == 0 && zhHan >= jpHan && (la == null || zhHan >= laLatin)) {
@@ -920,5 +961,8 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
         private const val MAX_IMAGE_DIMENSION = 20000
         private const val MAX_SOURCE_PIXELS = 120_000_000L
         private const val MAX_IMAGE_BYTES = 32L * 1024L * 1024L
+        private const val AUTO_FIRST_PASS_TIMEOUT_MS = 4000L
+        private const val AUTO_REST_TIMEOUT_MS = 3500L
+        private const val FIXED_HINT_TIMEOUT_MS = 7000L
     }
 }

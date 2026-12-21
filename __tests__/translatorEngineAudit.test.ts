@@ -222,6 +222,111 @@ describe('Translator engine pipeline audit', () => {
     expect(result[0].failed).toBe(false);
   });
 
+  it('reuses the learned chapter script hint on later pages', async () => {
+    const originalNative = (NativeModules as any).VegaMangaOcr;
+    const seenHints: string[] = [];
+    (NativeModules as any).VegaMangaOcr = {
+      recognizeTextAndColors: jest.fn(async (_source: string, hint: string) => {
+        seenHints.push(hint);
+        return {
+          width: 1000,
+          height: 1500,
+          scriptUsed: 'japanese',
+          lines: [
+            {
+              text: 'こんにちは',
+              x: 100,
+              y: 100,
+              w: 220,
+              h: 60,
+              bgColor: '#ffffff',
+              textColor: '#000000',
+              fontWeight: 'regular',
+              isVertical: false,
+            },
+          ],
+        };
+      }),
+    };
+    fetchMock.mockImplementation(() =>
+      jsonResponse([[['Hello', 'こんにちは']], null, 'ja']),
+    );
+    try {
+      const chapterId = `hint-${Date.now()}-${Math.random()}`;
+      const first = await mangaTranslatorEngine.translatePage(
+        chapterId,
+        0,
+        'https://example.com/hint-1.jpg',
+        1000,
+        1500,
+        'auto',
+      );
+      const second = await mangaTranslatorEngine.translatePage(
+        chapterId,
+        1,
+        'https://example.com/hint-2.jpg',
+        1000,
+        1500,
+        'auto',
+      );
+      expect(first.status).toBe('translated');
+      expect(second.status).toBe('translated');
+      expect(seenHints).toEqual(['auto', 'jpn']);
+    } finally {
+      (NativeModules as any).VegaMangaOcr = originalNative;
+    }
+  });
+
+  it('uses a batched clients5 multi-q request when GTX batch output loses lines', async () => {
+    fetchMock.mockImplementation((url: string) => {
+      if (url.includes('clients5.google.com')) {
+        return jsonResponse(['Line one', 'Line two']);
+      }
+      // GTX collapsed both lines into one line -> split length mismatch.
+      return jsonResponse([[['Merged line', 'こんにちは\nありがとう']], null, 'ja']);
+    });
+    const result = await mangaTranslatorEngine.translateBubblesUncensored([
+      bubble('こんにちは'),
+      bubble('ありがとう'),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const clients5Url = new URL(fetchMock.mock.calls[1][0]);
+    expect(clients5Url.hostname).toContain('clients5.google.com');
+    expect(clients5Url.searchParams.getAll('q')).toEqual(['こんにちは', 'ありがとう']);
+    expect(result.map(r => r.text)).toEqual(['Line one', 'Line two']);
+    expect(result.every(r => !r.failed && r.engineUsed === 'googleGtx')).toBe(true);
+  });
+
+  it('converts multiple romaji lines concurrently before batching GTX', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('inputtools.google.com')) {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise(resolve => setTimeout(resolve, 25));
+        inFlight--;
+        return jsonResponse([
+          'success',
+          [['Kore wa nan desu ka', ['これ は 何 です か', 'これ は なん です か']]],
+        ]);
+      }
+      const q = decodeURIComponent(new URL(url).searchParams.get('q') || '');
+      return jsonResponse([[['What is this?\nGood morning', q]], null, 'ja']);
+    });
+    const result = await mangaTranslatorEngine.translateBubblesUncensored([
+      bubble('Watashi wa sensei desu'),
+      bubble('Nani wo shite iru no'),
+    ]);
+    const inputToolsCalls = fetchMock.mock.calls.filter(c =>
+      String(c[0]).includes('inputtools.google.com'),
+    );
+    expect(inputToolsCalls).toHaveLength(2);
+    expect(maxInFlight).toBeGreaterThanOrEqual(2);
+    expect(result.map(r => r.text)).toEqual(['What is this?', 'Good morning']);
+    expect(result.every(r => r.isRomaji && !r.failed)).toBe(true);
+  });
+
   it('falls back to OCR.space across languages on empty results and maps compressed dims', async () => {
     settingsStorage.setTranslationEngine('ocrSpaceAuto');
     settingsStorage.setCloudOcrFallbackEnabled(true);

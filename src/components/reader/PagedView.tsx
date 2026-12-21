@@ -695,6 +695,27 @@ export const PagedView: React.FC<PagedViewProps> = ({
     [windowWidth],
   );
 
+  const listExtraData = useMemo(
+    () => ({
+      activeGroupIndex,
+      zoomScale,
+      reloadKey,
+      highQualityRendering,
+      hudVisible,
+      translateEnabled,
+      pageTranslations,
+    }),
+    [
+      activeGroupIndex,
+      zoomScale,
+      reloadKey,
+      highQualityRendering,
+      hudVisible,
+      translateEnabled,
+      pageTranslations,
+    ],
+  );
+
   return (
     <View style={[styles.container, {backgroundColor: themeColors.background}]}>
       <FlatList
@@ -702,7 +723,7 @@ export const PagedView: React.FC<PagedViewProps> = ({
         data={spreadGroups}
         renderItem={renderSpreadGroup}
         keyExtractor={item => item.id}
-        extraData={`${activeGroupIndex}-${zoomScale}-${reloadKey}-${highQualityRendering}-${hudVisible}`}
+        extraData={listExtraData}
         horizontal
         // Snap instead of pagingEnabled: the snap interval is identical in
         // both directions, so a swipe feels equally fast and smooth whether

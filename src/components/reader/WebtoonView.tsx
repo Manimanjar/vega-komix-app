@@ -1012,6 +1012,26 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
   }));
 
   const zoomedListWidth = Math.round(windowWidth * Math.max(1, zoomScale || 1.0));
+  const listExtraData = useMemo(
+    () => ({
+      zoomScale,
+      reloadKey,
+      theme,
+      highQualityRendering,
+      scaleMode,
+      translateEnabled,
+      pageTranslations,
+    }),
+    [
+      zoomScale,
+      reloadKey,
+      theme,
+      highQualityRendering,
+      scaleMode,
+      translateEnabled,
+      pageTranslations,
+    ],
+  );
 
   return (
     <View style={[styles.container, {backgroundColor: themeColors.background}]}>
@@ -1022,7 +1042,7 @@ export const WebtoonContinuousReader: React.FC<WebtoonViewProps> = ({
             data={pages}
             renderItem={renderItem}
             keyExtractor={keyExtractor}
-            extraData={`${zoomScale}-${reloadKey}-${theme}-${highQualityRendering}-${scaleMode}`}
+            extraData={listExtraData}
             horizontal={false}
             pagingEnabled={false}
             scrollEnabled={true}
