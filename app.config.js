@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const appJson = require('./app.json').expo;
 
 const androidGoogleServicesFile = './google-services.json';
 const iosGoogleServicesFile = './GoogleService-Info.plist';
@@ -132,7 +133,10 @@ module.exports = () => {
       autolinking: {exclude: ['expo-splash-screen']},
       plugins,
       slug: 'vega-komix',
-      version: '5.3.3',
+      // Keep Expo's dynamic config aligned with app.json/package.json;
+      // Expo uses app.config.js alone when it exists and ignores app.json.
+      version: appJson.version,
+      orientation: appJson.orientation || 'default',
       userInterfaceStyle: 'dark',
       experiments: {
         reactCompiler: true,
@@ -142,7 +146,7 @@ module.exports = () => {
           ? {googleServicesFile: androidGoogleServicesFile}
           : {}),
         package: PACKAGE_NAME,
-        versionCode: 218,
+        versionCode: appJson.android.versionCode,
         permissions: [
           'FOREGROUND_SERVICE',
           'FOREGROUND_SERVICE_DATA_SYNC',

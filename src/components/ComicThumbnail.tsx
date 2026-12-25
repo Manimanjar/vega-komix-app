@@ -1,7 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {
   DimensionValue,
-  ImageSourcePropType,
   ImageStyle,
   StyleProp,
   StyleSheet,
@@ -228,12 +227,6 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
     [currentUrl, rawUri, retryStage, onError],
   );
 
-  const resizeMode = useMemo(() => {
-    if (contentFit === 'contain') return 'contain';
-    if (contentFit === 'fill') return 'stretch';
-    return 'cover';
-  }, [contentFit]);
-
   const hasChapterUpdates = unreadCount > 0;
   const numericRating =
     typeof props.rating === 'number'
@@ -295,6 +288,11 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
             </AppText>
           </View>
         ) : null}
+        {showNewBadge ? (
+          <View style={styles.newBadgeContainer}>
+            <AppText role="labelSmallEmphasized" style={styles.newBadgeText}>NEW</AppText>
+          </View>
+        ) : null}
       </View>
     );
   }
@@ -334,6 +332,11 @@ export const ComicThumbnail: React.FC<ComicThumbnailProps> = props => {
           </AppText>
         </View>
       ) : null}
+      {showNewBadge ? (
+        <View style={styles.newBadgeContainer}>
+          <AppText role="labelSmallEmphasized" style={styles.newBadgeText}>NEW</AppText>
+        </View>
+      ) : null}
     </View>
   );
 };
@@ -356,6 +359,24 @@ const styles = StyleSheet.create({
     width: 3,
     backgroundColor: '#22c55e',
     zIndex: 9,
+  },
+  newBadgeContainer: {
+    position: 'absolute',
+    bottom: 6,
+    left: 6,
+    backgroundColor: '#7C4DFF',
+    borderWidth: 1,
+    borderColor: '#B39DFF',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    zIndex: 11,
+  },
+  newBadgeText: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 10,
+    letterSpacing: 0.2,
   },
   fallbackContainer: {
     alignItems: 'center',

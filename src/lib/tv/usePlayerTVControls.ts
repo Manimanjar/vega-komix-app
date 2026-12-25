@@ -160,7 +160,6 @@ export const usePlayerTVControls = ({
       showTVControls();
     }
     // Opening a menu suspends idle hiding; closing it starts a fresh timer.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showSettings, showEpisodeSidebar]);
 
   useTVRemote(

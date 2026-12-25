@@ -3,7 +3,6 @@ import {
   sanitizePrivacy,
   computeFingerprint,
 } from '../src/lib/telemetry/bugSentinel';
-import {mainStorage} from '../src/lib/storage/StorageService';
 
 describe('BugSentinel Diagnostic & Privacy Engine', () => {
   beforeEach(() => {

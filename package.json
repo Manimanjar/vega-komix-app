@@ -19,6 +19,9 @@
     "prebuild:clean": "npm run build:sandbox && expo prebuild --clean",
     "prebuild:tv": "npm run build:sandbox && cross-env EXPO_TV=1 expo prebuild",
     "verify:frontend": "node scripts/verify-frontend.mjs",
+    "verify:native": "node scripts/verify-native-parity.cjs",
+    "test:node": "node --test scripts/tests",
+    "debug": "node scripts/debug-suite.cjs",
     "postinstall": "patch-package"
   },
   "dependencies": {

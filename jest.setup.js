@@ -1,3 +1,4 @@
+/* global jest */
 if (typeof window !== 'undefined') {
   if (!window.dispatchEvent) {
     window.dispatchEvent = () => true;

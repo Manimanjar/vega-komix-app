@@ -1,8 +1,6 @@
 import { swrContentCache } from "../src/lib/cache/swrContentCache";
-import { speculativePreviewEngine } from "../src/lib/cache/speculativePreviewEngine";
 import { turboPreloader } from "../src/lib/reader/turboPreloader";
 import { mangaTranslatorEngine } from "../src/lib/translator/mangaTranslatorEngine";
-import { DEFAULT_PROVIDER_SOURCE } from "../src/lib/storage/extensionStorage";
 
 describe("Steps 9–12 Comprehensive Verification", () => {
   describe("Step 9: Zero-Latency SWR & Speculative Preview Engine", () => {
@@ -166,7 +164,6 @@ describe("Steps 9–12 Comprehensive Verification", () => {
     });
 
     it("should verify Webtoon 9-grid tap offset calculations", () => {
-      const windowWidth = 400;
       const windowHeight = 800;
       const currentScrollY = 1200;
 

@@ -132,6 +132,29 @@ describe('Library Live Update Tracker & Green +X Badges', () => {
       expect(unread).toBe(5);
     });
 
+    it('does not shrink the stored chapter baseline when a provider returns fewer rows', () => {
+      const comic: WatchListItem = {
+        title: 'Placeholder Comic',
+        poster: 'https://example.com/poster.jpg',
+        link: 'https://example.com/manga/placeholder',
+        provider: 'mangadex',
+        totalReleasedChapters: 100,
+        lastKnownChapterCount: 100,
+        lastReadChapterIndex: 40,
+      };
+      watchListStorage.addToWatchList(comic);
+
+      const res = watchListStorage.recordChapterCount(comic.link, 1);
+
+      expect(res).toEqual({newChaptersCount: 60, addedChaptersCount: 0});
+      const saved = watchListStorage
+        .getWatchList()
+        .find(item => item.link === comic.link);
+      expect(saved?.totalReleasedChapters).toBe(100);
+      expect(saved?.lastKnownChapterCount).toBe(100);
+      expect(saved?.newChaptersCount).toBe(60);
+    });
+
     it('advances last read chapter, recalibrates unread diff, and turns off NEW status', () => {
       const comic: WatchListItem = {
         title: 'Omniscient Reader',
@@ -268,6 +291,74 @@ describe('Library Live Update Tracker & Green +X Badges', () => {
 
       expect(report.checkedCount).toBe(1);
       expect(report.updatedCount).toBe(0);
+    });
+
+    it('keeps the higher baseline when getChapters fails and getMeta only has a placeholder row', async () => {
+      const comic: WatchListItem = {
+        ...mangaDexComic,
+        totalReleasedChapters: 100,
+        lastKnownChapterCount: 100,
+        lastReadChapterIndex: 50,
+      };
+      watchListStorage.addToWatchList(comic);
+      jest.spyOn(providerManager, 'getMetaData').mockResolvedValue({
+        linkList: [{title: 'Chapters', episodesLink: 'abc-uuid'}],
+      } as any);
+      jest
+        .spyOn(providerManager, 'getChapters')
+        .mockRejectedValue(new Error('temporary failure'));
+
+      const report = await libraryUpdateChecker.checkLibraryUpdates(true);
+
+      expect(report.updatedCount).toBe(0);
+      const saved = watchListStorage
+        .getWatchList()
+        .find(item => item.link === comic.link);
+      expect(saved?.totalReleasedChapters).toBe(100);
+      expect(saved?.lastKnownChapterCount).toBe(100);
+      expect(watchListStorage.getUnreadChapterCount(comic.link)).toBe(50);
+    });
+
+    it('does not report an update when the chapter total is unchanged but unread chapters remain', async () => {
+      const comic: WatchListItem = {
+        ...mangaDexComic,
+        totalReleasedChapters: 15,
+        lastKnownChapterCount: 15,
+        lastReadChapterIndex: 10,
+      };
+      watchListStorage.addToWatchList(comic);
+      jest.spyOn(providerManager, 'getMetaData').mockResolvedValue({
+        chapters: new Array(15).fill({id: '1', title: 'Ch', chapterNumber: 1}),
+      } as any);
+
+      const report = await libraryUpdateChecker.checkLibraryUpdates(true);
+
+      expect(report.checkedCount).toBe(1);
+      expect(report.updatedCount).toBe(0);
+      expect(report.results).toEqual([]);
+      expect(watchListStorage.getUnreadChapterCount(comic.link)).toBe(5);
+    });
+
+    it('reports only newly added chapters over the stored baseline', async () => {
+      const comic: WatchListItem = {
+        ...mangaDexComic,
+        totalReleasedChapters: 15,
+        lastKnownChapterCount: 15,
+        lastReadChapterIndex: 10,
+      };
+      watchListStorage.addToWatchList(comic);
+      jest.spyOn(providerManager, 'getMetaData').mockResolvedValue({
+        chapters: new Array(17).fill({id: '1', title: 'Ch', chapterNumber: 1}),
+      } as any);
+
+      const report = await libraryUpdateChecker.checkLibraryUpdates(true);
+
+      expect(report.updatedCount).toBe(1);
+      expect(report.results[0]).toMatchObject({
+        previousCount: 15,
+        currentCount: 17,
+        newChaptersCount: 7,
+      });
     });
 
     it('does not call getChapters when getMeta already returns a real chapter list', async () => {

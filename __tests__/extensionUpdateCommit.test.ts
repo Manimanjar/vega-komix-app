@@ -83,6 +83,24 @@ it('recovers with one fresh request for a stale module', async () => {
   expect(axios.get).toHaveBeenCalledTimes(9);
   expect(extensionStorage.installProvider).toHaveBeenCalled();
 });
+it('keeps optional chapters and pages modules when caching a downloaded provider', async () => {
+  const manager = new ExtensionManager();
+  jest.mocked(axios.get).mockImplementation(async (url: any) => ({
+    data: `// @vega-provider movie\n// @vega-version 2.0\n// file ${String(url).match(/\/(\w+)\.js/)?.[1]}\nexports.fixture=true;`,
+  }));
+  const bundle = await manager.downloadProviderModules(
+    'https://example.com',
+    'A',
+    'movie',
+    '2.0',
+    undefined,
+    false,
+  );
+  expect(bundle.modules.chapters).toContain('chapters');
+  expect(bundle.modules.pages).toContain('pages');
+  expect(bundle.modules.episodes).toContain('episodes');
+  expect(bundle.modules.settings).toContain('settings');
+});
 it('allows headerless third-party provider installations', async () => {
   const manager = new ExtensionManager();
   jest.mocked(axios.get).mockResolvedValue({data: 'exports.legacy=true;'});

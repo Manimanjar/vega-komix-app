@@ -64,9 +64,9 @@ it('does not send Play when a load is canceled while setting its URI', async () 
     900,
     () => current,
   );
-  const canceled = expect(loading).rejects.toThrow('canceled');
   current = false;
   resolve();
+  const canceled = await expect(loading).rejects.toThrow('canceled');
   await canceled;
   expect(native.play).not.toHaveBeenCalled();
 });

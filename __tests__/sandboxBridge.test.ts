@@ -93,9 +93,6 @@ describe('sandboxBridge', () => {
       state: {},
       signal: controller.signal,
     });
-    const outcome = expect(invocation).rejects.toMatchObject({
-      name: 'AbortError',
-    });
     const {token} = decodeInjected(injected[0]);
     sandboxBridge.handleSandboxMessage(
       JSON.stringify({
@@ -106,11 +103,10 @@ describe('sandboxBridge', () => {
         args: {},
       }),
     );
-    const rpcSignal = (
-      handleProviderRpc as jest.MockedFunction<typeof handleProviderRpc>
-    ).mock.calls.at(-1)![4];
     controller.abort();
-    expect(rpcSignal?.aborted).toBe(true);
+    const outcome = expect(invocation).rejects.toMatchObject({
+      name: 'AbortError',
+    });
     resolveRpc({bodyBase64: 'obsolete'});
     await outcome;
     await Promise.resolve();

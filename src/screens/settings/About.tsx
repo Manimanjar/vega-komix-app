@@ -2,7 +2,7 @@ import {useFocusEffect} from '@react-navigation/native';
 import {View, ScrollView, ToastAndroid, Linking, BackHandler, findNodeHandle} from 'react-native';
 import pkg from '../../../package.json';
 import appConfig from '../../../app.json';
-import React, {useState, useEffect, useRef, useCallback} from 'react';
+import React, {useState, useRef, useCallback} from 'react';
 import {settingsStorage} from '../../lib/storage';
 import * as RNFS from '@dr.pogodin/react-native-fs';
 import * as Application from 'expo-application';
@@ -313,7 +313,7 @@ const About = ({navigation}: any) => {
   const backRef = useRef<View>(null);
   const autoDownloadRef = useRef<View>(null);
   const [backHandle, setBackHandle] = useState<number | null>(null);
-  const [autoDownloadHandle, setAutoDownloadHandle] = useState<number | null>(null);
+  const [autoDownloadHandle] = useState<number | null>(null);
   const [updateLoading, setUpdateLoading] = useState(false);
   const [autoDownload, setAutoDownload] = useState(
     settingsStorage.isAutoDownloadEnabled(),

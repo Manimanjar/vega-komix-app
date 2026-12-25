@@ -337,6 +337,8 @@ export class ExtensionManager {
           catalog: modules.catalog,
           episodes: modules.episodes,
           settings: modules.settings,
+          chapters: modules.chapters,
+          pages: modules.pages,
         },
         cachedAt: Date.now(),
       };
@@ -357,7 +359,7 @@ export class ExtensionManager {
     try {
       const url = `${this.baseUrlTestMode}/dist/${providerValue}/`;
       const requiredFiles = ['posts', 'meta', 'stream', 'catalog'];
-      const optionalFiles = ['episodes', 'settings'];
+      const optionalFiles = ['episodes', 'settings', 'chapters', 'pages'];
       const allFiles = [...requiredFiles, ...optionalFiles];
       const modules: Record<string, string> = {};
       const downloadPromises = allFiles.map(async fileName => {
@@ -406,6 +408,8 @@ export class ExtensionManager {
           catalog: modules.catalog,
           episodes: modules.episodes,
           settings: modules.settings,
+          chapters: modules.chapters,
+          pages: modules.pages,
         },
         cachedAt: Date.now(),
       };

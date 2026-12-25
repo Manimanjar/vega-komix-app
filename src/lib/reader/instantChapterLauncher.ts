@@ -183,7 +183,7 @@ class InstantChapterLauncher {
 
           return normalized;
         }
-      } catch (err) {
+      } catch {
         // Background speculative errors should not break the UI
       } finally {
         this.inFlight.delete(dedupeKey);

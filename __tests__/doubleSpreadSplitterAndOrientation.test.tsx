@@ -1,4 +1,3 @@
-import React from 'react';
 
 describe('Manga Double-Spread Auto-Splitter & Orientation Lock', () => {
   describe('Landscape Scan Detection & Splitter Logic', () => {

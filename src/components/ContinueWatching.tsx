@@ -51,14 +51,6 @@ const ContinueWatchingCard = ({
       ? (item.episode as any).chapterNumber
       : undefined
   );
-  const chapterBadge = chapterNumber !== undefined
-    ? `Ch. ${chapterNumber}`
-    : item.episodeTitle || item.episode?.title
-      ? (item.episodeTitle || item.episode?.title).toLowerCase().includes('ch')
-        ? item.episodeTitle || item.episode?.title
-        : `Ch. ${item.episodeTitle || item.episode?.title}`
-      : undefined;
-
   // Page progress calculation
   const currentPage = item.page || (item.position > 0 ? Math.round(item.position) : 1);
   const totalPages = item.totalPages || (item.duration > 0 ? Math.round(item.duration) : undefined);
@@ -92,7 +84,6 @@ const ContinueWatchingCard = ({
         selected={selected}
         selectionMode={selectionMode}
         contentType={item.type}
-        providerBadge={item.providerValue}
         comicLink={item.infoUrl}
         onPress={() => onOpen(item)}
         onLongPress={() => onLongPress(item)}

@@ -311,37 +311,42 @@ export class WatchListStorage {
   recordChapterCount(
     comicLink: string,
     currentTotalChapters: number,
-  ): {newChaptersCount: number} {
-    if (!comicLink || currentTotalChapters <= 0) return {newChaptersCount: 0};
+  ): {newChaptersCount: number; addedChaptersCount: number} {
+    if (!comicLink || currentTotalChapters <= 0) {
+      return {newChaptersCount: 0, addedChaptersCount: 0};
+    }
     const watchList = this.getWatchList();
     const index = watchList.findIndex(i => i.link === comicLink);
-    if (index === -1) return {newChaptersCount: 0};
+    if (index === -1) {
+      return {newChaptersCount: 0, addedChaptersCount: 0};
+    }
 
     const item = watchList[index];
     const lastRead =
       item.lastReadChapterIndex ?? item.lastReadChapterNumber ?? 0;
     const previousTotal =
       item.totalReleasedChapters ?? item.lastKnownChapterCount ?? 0;
-
-    let newCount = 0;
-    if (currentTotalChapters > previousTotal && previousTotal > 0) {
-      newCount = currentTotalChapters - Math.max(previousTotal, lastRead);
-    } else if (currentTotalChapters > lastRead) {
-      newCount = currentTotalChapters - lastRead;
-    }
-
-    const calculatedUnread = Math.max(0, currentTotalChapters - lastRead);
+    // Providers can transiently return a single placeholder row (or a
+    // truncated list) when their detail endpoint fails. Never lower the
+    // stored baseline from a smaller fetch, or the next real response is
+    // counted as a large batch of new chapters.
+    const nextTotal = Math.max(previousTotal, currentTotalChapters);
+    const addedChaptersCount =
+      previousTotal > 0
+        ? Math.max(0, currentTotalChapters - previousTotal)
+        : nextTotal;
+    const calculatedUnread = Math.max(0, nextTotal - lastRead);
 
     watchList[index] = {
       ...item,
-      totalReleasedChapters: currentTotalChapters,
-      lastKnownChapterCount: currentTotalChapters,
+      totalReleasedChapters: nextTotal,
+      lastKnownChapterCount: nextTotal,
       newChaptersCount: calculatedUnread,
       updatedAt: Date.now(),
     };
 
     mainStorage.setArray(WatchListKeys.WATCH_LIST, watchList);
-    return {newChaptersCount: calculatedUnread};
+    return {newChaptersCount: calculatedUnread, addedChaptersCount};
   }
 
   /**

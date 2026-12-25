@@ -22,16 +22,9 @@ import SettingsSwitchRow from '../../components/ui/SettingsSwitchRow';
 import DropdownField from '../../components/ui/DropdownField';
 import {exportBackup, pickBackup, restoreBackup, type BackupSelection} from '../../lib/backup';
 import {clearAppCache} from '../../lib/clearAppCache';
-import {
-  clearAllMMKVStorage,
-  mainStorage,
-  settingsStorage,
-} from '../../lib/storage';
-import {
-  clearSyncedWatchProgress,
-  syncFromSharedFolder,
-} from '../../lib/sync/syncService';
-import useContinueWatchingStore from '../../lib/zustand/continueWatchingStore';
+import {clearLocalReadingProgress} from '../../lib/clearReadingProgress';
+import {clearAllMMKVStorage, settingsStorage} from '../../lib/storage';
+import {syncFromSharedFolder} from '../../lib/sync/syncService';
 import {isTV} from '../../lib/tv';
 import {showAppDialog} from '../../lib/zustand/appDialogStore';
 import {useM3Colors} from '../../theme/M3PaletteContext';
@@ -86,16 +79,7 @@ export default function DataManagement({navigation}: Props) {
           label: 'Clear',
           variant: 'destructive',
           onPress: async () => {
-            clearSyncedWatchProgress();
-            try {
-              const allKeys = (await mainStorage.getKeys()) || [];
-              for (const k of allKeys) {
-                if (k.startsWith('vega-komix-reader-progress:')) {
-                  mainStorage.delete(k);
-                }
-              }
-              useContinueWatchingStore.getState().items = [];
-            } catch {}
+            await clearLocalReadingProgress();
             ToastAndroid.show('Reading progress cleared', ToastAndroid.SHORT);
           },
         },

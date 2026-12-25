@@ -21,9 +21,13 @@ import {useM3Colors} from '../theme/M3PaletteContext';
 import {isTV} from '../lib/tv';
 import {AsyncStorage} from '../lib/storage/asyncStorage';
 import {MMKV} from '../lib/Mmkv';
+import {
+  MAX_SEARCH_HISTORY_ITEMS,
+  sanitizeSearchHistory,
+} from '../lib/search/sanitizeSearchHistory';
 
 const KEY_SEARCH_HISTORY = 'vega_komix_search_history';
-const MAX_HISTORY_ITEMS = 25;
+const MAX_HISTORY_ITEMS = MAX_SEARCH_HISTORY_ITEMS;
 
 // 15 Curated comic genre tags for instant 1-tap discovery
 export const COMIC_GENRES = [
@@ -66,12 +70,12 @@ export const Search: React.FC = () => {
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) {
-          setSearchHistory(parsed);
+          setSearchHistory(sanitizeSearchHistory(parsed));
           return;
         }
       }
-      const legacyMmkv = MMKV.getArray<string>('searchHistory') || [];
-      setSearchHistory(legacyMmkv);
+      const legacyMmkv = MMKV.getArray<string>('searchHistory');
+      setSearchHistory(sanitizeSearchHistory(legacyMmkv));
     } catch {
       setSearchHistory([]);
     }

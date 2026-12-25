@@ -685,7 +685,7 @@ class RemotePlaybackManager {
             operationToken,
           );
           if (cookieHeader) {
-            resolvedHeaders['Cookie'] = cookieHeader;
+            resolvedHeaders.Cookie = cookieHeader;
           }
         } catch {
           this.assertPlaybackOperation(operationToken);

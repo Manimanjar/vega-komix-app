@@ -250,3 +250,41 @@ it('opts into provider episode metadata and can disable it without choosing the 
   expect(useMetadataOverrideStore.getState().overrides[metadataOverrideKey('other', link)]).toBeUndefined();
   act(() => dialog.unmount());
 });
+
+it('offers opening the provider website only when a web URL handler is supplied', async () => {
+  const onOpenWeb = jest.fn();
+  const close = jest.fn();
+  let dialog!: renderer.ReactTestRenderer;
+  await act(async () => {
+    dialog = renderer.create(
+      <ProviderMetadataDialog
+        visible
+        onClose={close}
+        info={providerInfo}
+        provider="provider"
+        link={link}
+        onOpenWeb={onOpenWeb}
+      />,
+    );
+  });
+  const openButtons = dialog.root.findAllByProps({accessibilityLabel: 'Open on website'});
+  expect(openButtons.length).toBeGreaterThan(0);
+  await act(async () => openButtons[0].props.onPress());
+  expect(close).toHaveBeenCalledTimes(1);
+  expect(onOpenWeb).toHaveBeenCalledTimes(1);
+  act(() => dialog.unmount());
+
+  await act(async () => {
+    dialog = renderer.create(
+      <ProviderMetadataDialog
+        visible
+        onClose={jest.fn()}
+        info={providerInfo}
+        provider="provider"
+        link={link}
+      />,
+    );
+  });
+  expect(dialog.root.findAllByProps({accessibilityLabel: 'Open on website'})).toHaveLength(0);
+  act(() => dialog.unmount());
+});

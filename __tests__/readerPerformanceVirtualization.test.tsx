@@ -1,5 +1,3 @@
-import React from 'react';
-import renderer, {act} from 'react-test-renderer';
 import {settingsStorage} from '../src/lib/storage';
 
 describe('Reader Performance, Virtualization & Momentum Physics', () => {

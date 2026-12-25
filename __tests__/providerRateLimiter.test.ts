@@ -7,8 +7,8 @@ describe('DomainRateLimiter', () => {
     const release = await limiter.acquire('example.com');
     const controller = new AbortController();
     const pending = limiter.acquire('example.com', controller.signal);
-    const outcome = expect(pending).rejects.toMatchObject({name: 'AbortError'});
     controller.abort();
+    const outcome = await expect(pending).rejects.toMatchObject({name: 'AbortError'});
     await outcome;
     expect(limiter.snapshot('example.com')).toMatchObject({
       active: 1,

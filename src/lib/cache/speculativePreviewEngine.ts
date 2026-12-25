@@ -73,7 +73,7 @@ class SpeculativePreviewEngine {
           }
           return meta;
         }
-      } catch (err) {
+      } catch {
         // Silently catch speculative errors so background touch events don't throw
       } finally {
         this.inFlight.delete(dedupeKey);

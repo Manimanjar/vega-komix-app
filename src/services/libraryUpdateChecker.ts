@@ -128,14 +128,15 @@ class LibraryUpdateChecker {
               }
 
               if (currentTotalChapters > 0) {
-                const previousCount =
-                  item.lastKnownChapterCount ?? currentTotalChapters;
+                const storedTotal =
+                  item.totalReleasedChapters ?? item.lastKnownChapterCount ?? 0;
+                const previousCount = storedTotal || currentTotalChapters;
                 const updateRes = watchListStorage.recordChapterCount(
                   item.link,
                   currentTotalChapters,
                 );
 
-                if (updateRes.newChaptersCount > 0) {
+                if (updateRes.addedChaptersCount > 0) {
                   updatedCount++;
                   results.push({
                     link: item.link,

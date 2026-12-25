@@ -34,36 +34,23 @@ function fixture({draft = true, existing = true, latest = 'commit', missingAab =
   return {calls, args};
 }
 
-test('main pushes cancel previous runs and use nightly signing for both TV variants', () => {
-  const workflow = yaml.parse(fs.readFileSync(path.join(__dirname, '../../.github/workflows/action-build.yml'), 'utf8'));
-  assert.deepEqual(workflow.on.push.branches, ['main']);
+test('APK workflow runs verification gates and only packages a release build', () => {
+  const workflow = yaml.parse(fs.readFileSync(path.join(__dirname, '../../.github/workflows/build-android-apk.yml'), 'utf8'));
+  assert.deepEqual(workflow.on.push.branches.sort(), ['main', 'master', 'test-native-translator']);
   assert.equal(workflow.concurrency['cancel-in-progress'], true);
   const job = workflow.jobs.build;
-  assert.equal(job.environment, 'nightly');
-  assert.equal(job.env.EXPO_TV, '1');
-  const androidSetup = job.steps.find(step => step.uses === 'android-actions/setup-android@v3');
-  assert.equal(androidSetup.with.packages, 'platform-tools');
-  assert.equal(Object.values(job.env).some(value => String(value).includes('runner.')), false);
-  const signing = job.steps.find(step => step.name === 'Load nightly signing credentials');
-  assert.ok(signing.run.includes('export MYAPP_UPLOAD_STORE_FILE="$RUNNER_TEMP/action-build.keystore"'));
-  assert.ok(signing.run.includes('>> "$GITHUB_ENV"'));
-  assert.equal(job.env.MYAPP_UPLOAD_STORE_PASSWORD, '${{ secrets.KEYSTORE_PASSWORD }}');
-  assert.equal(job.env.MYAPP_UPLOAD_KEY_ALIAS, '${{ secrets.KEY_ALIAS }}');
-  assert.equal(job.env.MYAPP_UPLOAD_KEY_PASSWORD, '${{ secrets.KEY_PASSWORD }}');
-  assert.equal(job.steps.find(step => step.name === 'Load nightly signing credentials').env.KEYSTORE_BASE64, '${{ secrets.KEYSTORE_BASE64 }}');
-  const apk = job.steps.find(step => step.run?.includes(':app:assembleRelease'));
-  const aab = job.steps.find(step => step.run?.includes(':app:bundleRelease'));
-  assert.equal(apk.env.APP_VARIANT, 'tv');
-  assert.equal(aab.env.APP_VARIANT, 'playstore');
-  for (const step of [apk, aab]) {
-    assert.ok(step.run.includes('--build-cache'));
-    assert.ok(step.run.includes('-Xmx4096m'));
-    assert.ok(step.run.includes('--max-workers=1 --no-parallel'));
-    assert.ok(step.run.includes('-Pkotlin.compiler.execution.strategy=in-process'));
-    assert.ok(step.run.includes('--stacktrace'));
-  }
-  assert.equal(job.steps.filter(step => step.run?.includes('expo prebuild')).length, 2);
-  assert.equal(job.steps.some(step => step.uses?.includes('upload-artifact')), false);
+  assert.equal(job['runs-on'], 'ubuntu-latest');
+  const stepRuns = job.steps.map(step => step.run || '').join('\n');
+  assert.match(stepRuns, /npm run debug/);
+  assert.equal(stepRuns.includes('assembleDebug'), false);
+  assert.equal(stepRuns.includes('falling back to assembleDebug'), false);
+  const build = job.steps.find(step => step.run?.includes('assembleRelease'));
+  assert.ok(build.run.includes('./gradlew assembleRelease --no-daemon --console=plain --stacktrace'));
+  const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../../package.json'), 'utf8'));
+  assert.equal(packageJson.scripts.debug, 'node scripts/debug-suite.cjs');
+  const packageStep = job.steps.find(step => step.name === 'Locate and Package APK');
+  assert.ok(packageStep);
+  assert.match(packageStep.run, /outputs\/apk\/release/);
 });
 
 test('reuses the existing draft and replaces both fixed asset names', async () => {
@@ -103,7 +90,7 @@ test('a missing build preserves the previous draft and assets', async () => {
   assert.deepEqual(f.calls, []);
 });
 
-for (const [kind, packageName] of [['apk', 'com.vega'], ['aab', 'vega.app']]) {
+for (const [kind, packageName] of [['apk', 'com.vegakomix.app'], ['aab', 'vega.komix.app']]) {
   for (const quote of ["'", '"']) {
     test(`collector accepts ${kind} with ${quote} quoted applicationId and rejects wrong package`, () => {
       const {spawnSync} = require('node:child_process');

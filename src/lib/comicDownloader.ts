@@ -6,7 +6,7 @@ import { providerManager } from './services/ProviderManager';
 import { notificationService } from './services/Notification';
 import { settingsStorage } from './storage';
 import { sanitizeDownloadFileName } from './downloadId';
-import useDownloadsStore, { DownloadItem } from './zustand/downloadsStore';
+import useDownloadsStore from './zustand/downloadsStore';
 import type { PageImage } from './providers/types';
 import type { ReaderPageItem } from '../components/reader/types';
 
@@ -400,7 +400,7 @@ export async function startComicChapterDownload(
         const page = pages[index];
         try {
           await downloadSinglePage(page, index);
-        } catch (err) {
+        } catch {
           if (!job.isPaused && !job.isCancelled) {
             failedIndices.push(index);
           }

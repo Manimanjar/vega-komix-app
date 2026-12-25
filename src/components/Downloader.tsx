@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, TouchableOpacity, ToastAndroid, Pressable, UIManager, findNodeHandle } from 'react-native';
+import { View, TouchableOpacity, ToastAndroid, Pressable } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import Octicons from '@expo/vector-icons/Octicons';
@@ -131,7 +131,6 @@ const DownloadComponent = ({
   link,
   downloadId,
   fileName,
-  type = 'series',
   providerValue,
   title,
   showName,

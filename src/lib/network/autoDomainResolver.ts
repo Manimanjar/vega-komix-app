@@ -292,7 +292,7 @@ export class AutoDomainResolver {
           return json.domains;
         }
       }
-    } catch (e) {
+    } catch {
       // Fallback to cached registry if remote network fails
       const cached = mainStorage.getObject<Record<string, string>>(
         REMOTE_REGISTRY_CACHE_KEY,

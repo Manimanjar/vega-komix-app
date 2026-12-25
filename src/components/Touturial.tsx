@@ -1,4 +1,4 @@
-import {View, Text, StatusBar, TouchableOpacity, UIManager, findNodeHandle} from 'react-native';
+import {View, Text, StatusBar, UIManager, findNodeHandle} from 'react-native';
 import React from 'react';
 import {useState} from 'react';
 import useContentStore from '../lib/zustand/contentStore';

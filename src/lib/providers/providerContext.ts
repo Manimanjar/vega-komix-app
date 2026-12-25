@@ -13,7 +13,7 @@ axios.interceptors.response.use(
   async (error) => {
     if (error.response) {
       const status = error.response.status;
-      const server = (error.response.headers?.['server'] || '').toLowerCase();
+      const server = (error.response.headers?.server || '').toLowerCase();
       const cfMitigated = error.response.headers?.['cf-mitigated'];
       
       if ((status === 403 || status === 503) && (server.includes('cloudflare') || cfMitigated)) {

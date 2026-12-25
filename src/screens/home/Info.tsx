@@ -627,7 +627,6 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
                   backButtonRef={backButtonRef}
                   onBackButtonLayout={registerBackFocus}
                   exploreRef={exploreRef}
-                  onOpenWeb={webUrl ? handleOpenWeb : undefined}
                   onSearchTitle={searchTitle}
                   onToggleLibrary={toggleLibrary}
                   onToggleSynopsis={() => setReadMore(value => !value)}
@@ -752,6 +751,7 @@ function InfoContent({route, navigation}: Props): React.JSX.Element {
             info={info}
             provider={providerValue}
             link={route.params.link}
+            onOpenWeb={webUrl ? handleOpenWeb : undefined}
           />}
         </View>
       </M3PaletteContext.Provider>

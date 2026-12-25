@@ -132,7 +132,6 @@ import AppText from '../../components/ui/Text';
 import {useM3Colors} from '../../theme/M3PaletteContext';
 import {TVFocusable, TVFocusGuide} from '../../components/tv';
 import {isTV} from '../../lib/tv';
-import Constants from 'expo-constants';
 import PrivacyPreference from './components/PrivacyPreference';
 type Props = NativeStackScreenProps<SettingsStackParamList, 'Settings'>;
 

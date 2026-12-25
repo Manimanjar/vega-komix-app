@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import {Image as ExpoImage} from 'expo-image';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import ComicThumbnail from './ComicThumbnail';
 import AppText from './ui/Text';
@@ -38,7 +37,6 @@ export const QuickPreviewSheet: React.FC<QuickPreviewSheetProps> = ({
 }) => {
   const colors = useM3Colors();
   const [details, setDetails] = useState<Info | undefined>(undefined);
-  const [loadingDetails, setLoadingDetails] = useState<boolean>(false);
 
   useEffect(() => {
     if (!visible || !post?.link) {
@@ -56,13 +54,12 @@ export const QuickPreviewSheet: React.FC<QuickPreviewSheetProps> = ({
       return;
     }
 
-    setLoadingDetails(true);
     speculativePreviewEngine
       .prefetchMeta(post.link, effectiveProvider)
       .then(res => {
         if (res) setDetails(res);
       })
-      .finally(() => setLoadingDetails(false));
+      .finally(() => {});
   }, [visible, post?.link, post?.provider, providerValue]);
 
   if (!visible || !post) return null;

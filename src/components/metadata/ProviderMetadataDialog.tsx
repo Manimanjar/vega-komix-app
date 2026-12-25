@@ -25,12 +25,14 @@ export default function ProviderMetadataDialog({
   info,
   provider,
   link,
+  onOpenWeb,
 }: {
   visible: boolean;
   onClose: () => void;
   info: Info;
   provider: string;
   link: string;
+  onOpenWeb?: () => void;
 }) {
   const colors = useM3Colors();
   const insets = useSafeAreaInsets();
@@ -145,8 +147,41 @@ export default function ProviderMetadataDialog({
               shadowRadius: 12,
               shadowOffset: {width: 0, height: 4},
             }}>
+            {onOpenWeb && (
+              <TVFocusable
+                borderRadius={10}
+                accessibilityRole="button"
+                accessibilityLabel="Open on website"
+                onPress={() => {
+                  close();
+                  onOpenWeb();
+                }}
+                style={{
+                  minHeight: 48,
+                  paddingHorizontal: 16,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 12,
+                }}>
+                <MaterialCommunityIcons
+                  name="open-in-new"
+                  size={20}
+                  color={colors.onSurface}
+                />
+                <AppText
+                  style={{
+                    color: colors.onSurface,
+                    fontSize: 14,
+                    fontWeight: '400',
+                    letterSpacing: 0,
+                    flex: 1,
+                  }}>
+                  Open on website
+                </AppText>
+              </TVFocusable>
+            )}
             <TVFocusable
-              hasTVPreferredFocus={isTV}
+              hasTVPreferredFocus={isTV && !onOpenWeb}
               borderRadius={10}
               accessibilityRole="button"
               accessibilityLabel="Edit metadata"

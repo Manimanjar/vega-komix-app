@@ -94,7 +94,7 @@ export const usePagePreloader = (
         }).catch(() => {
           prefetchedSet.current.delete(target.imageUrl);
         });
-      } catch (err) {
+      } catch {
         prefetchedSet.current.delete(target.imageUrl);
       }
     });

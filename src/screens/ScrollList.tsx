@@ -5,14 +5,12 @@ import React, { useEffect, useState, useRef, useMemo, useCallback, memo } from '
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { HomeStackParamList, SearchStackParamList } from '../App';
 import { Post } from '../lib/providers/types';
-import { Image } from 'react-native';
 import ComicThumbnail from '../components/ComicThumbnail';
 import { useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import useContentStore from '../lib/zustand/contentStore';
 import { settingsStorage } from '../lib/storage';
 import { FlashList } from '@shopify/flash-list';
-import { BlurView } from 'expo-blur';
 import SkeletonLoader from '../components/Skeleton';
 import { providerManager } from '../lib/services/ProviderManager';
 import { clusterPostsIntoSeriesRooms } from '../lib/aggregator/seriesRoomEngine';
@@ -32,13 +30,10 @@ type Props = NativeStackScreenProps<HomeStackParamList, 'ScrollList'>;
 type ListItem = Post | { id: string; isSkeleton: true };
 
 const GRID_POSTER_WIDTH = 100;
-const GRID_POSTER_HEIGHT = 150;
 const LIST_POSTER_WIDTH = 70;
-const LIST_POSTER_HEIGHT = 100;
 // Screen container uses p-4 and each grid cell uses m-3 on both sides.
 const GRID_SCREEN_PADDING = 16;
 const GRID_ITEM_MARGIN = 12;
-const GRID_POSTER_ASPECT_RATIO = GRID_POSTER_HEIGHT / GRID_POSTER_WIDTH;
 
 // Independent combinable sort toggles for category screens:
 // Multi-Chapters (multi-chapter comics on top, decreasing chapterCount),
@@ -162,19 +157,7 @@ const ScrollListCard = memo(({
     typeof item.borderRadius === 'number' && item.borderRadius >= 0
       ? item.borderRadius
       : 10;
-  const rawRating = (item as any).rating;
-  const numericRating =
-    typeof rawRating === 'number'
-      ? rawRating
-      : typeof rawRating === 'string'
-      ? parseFloat(rawRating)
-      : NaN;
-  const ratingTag =
-    Number.isFinite(numericRating) && numericRating > 0
-      ? `${Math.round(numericRating * 10) / 10}★`
-      : undefined;
   // Top-right corner ONLY displays rating watermark (never HD, provider name, etc.)
-  const activeTag = ratingTag || '';
   const chapterCount =
     typeof (item as any).chapterCount === 'number' &&
     (item as any).chapterCount > 0

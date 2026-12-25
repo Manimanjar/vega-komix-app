@@ -4,7 +4,6 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import {Pressable, TouchableOpacity, View} from 'react-native';
 import Animated from 'react-native-reanimated';
 import ComicThumbnail from './ComicThumbnail';
-import {BlurView} from 'expo-blur';
 import {useM3Colors} from '../theme/M3PaletteContext';
 import AppText from './ui/Text';
 import {isTV} from '../lib/tv/constants';
@@ -58,17 +57,14 @@ interface MediaPosterCardProps {
   cover?: string;
   width: number;
   subtitle?: string;
-  badge?: number | string;
   aspectRatio?: number | string;
   borderRadius?: number;
   tag?: string;
   cornerTag?: string;
   rating?: number | string;
   chapterCount?: number;
-  pageCount?: number;
   bottomRightLabel?: string;
   contentType?: string;
-  providerBadge?: string;
   newChaptersCount?: number;
   isNew?: boolean;
   comicLink?: string;
@@ -114,17 +110,13 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
       cover,
       width,
       subtitle,
-      badge,
       aspectRatio,
       borderRadius,
       tag,
       cornerTag,
       rating,
       chapterCount,
-      pageCount,
       bottomRightLabel,
-      contentType,
-      providerBadge,
       newChaptersCount,
       isNew,
       comicLink,
@@ -187,15 +179,6 @@ const MediaPosterCardBase = React.forwardRef<View, MediaPosterCardProps>(
       return undefined;
     }, [bottomRightLabel, chapterCount]);
     const focusBorderColor = useTVFocusBorderColor();
-    const normalizedType = (contentType || '').toLowerCase();
-    const typeBadge = React.useMemo(() => {
-      if (normalizedType.includes('manhwa')) return {label: 'MANHWA', bg: '#00B0FF'};
-      if (normalizedType.includes('manga')) return {label: 'MANGA', bg: '#7C4DFF'};
-      if (normalizedType.includes('comic')) return {label: 'COMIC', bg: '#FF9100'};
-      if (normalizedType.includes('doujin')) return {label: 'DOUJIN', bg: '#FF4081'};
-      return null;
-    }, [normalizedType]);
-
     React.useEffect(() => {
       if (!isNavFocused && isFocused) {
         setIsFocused(false);

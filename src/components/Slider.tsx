@@ -15,7 +15,7 @@ import {useNavigation} from '@react-navigation/native';
 import {HomeStackParamList} from '../App';
 import useContentStore from '../lib/zustand/contentStore';
 import SkeletonLoader from './Skeleton';
-import MediaPosterCard, {parseAspectRatio} from './MediaPosterCard';
+import MediaPosterCard from './MediaPosterCard';
 import {useM3Colors} from '../theme/M3PaletteContext';
 import {isTV} from '../lib/tv/constants';
 import {TVFocusable, TVFocusGuide} from './tv';
@@ -77,8 +77,7 @@ const SliderPosterItem = memo(
         borderRadius={item.borderRadius}
         rating={(item as any).rating}
         chapterCount={(item as any).chapterCount}
-        pageCount={(item as any).pageCount}
-        contentType={(item as any).type || (item as any).contentType || item.tag}
+          contentType={(item as any).type || (item as any).contentType || item.tag}
         comicLink={item.link}
         isNew={item.tag === 'NEW' || item.cornerTag === 'NEW' || (item as any).isNew}
         onPress={handlePress}

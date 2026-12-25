@@ -162,7 +162,7 @@ const withLauncherMainActivity = config =>
   withMainActivity(config, activityConfig => {
     let contents = activityConfig.modResults.contents;
     if (contents.includes('private fun getBootTheme()')) {
-      contents = contents.replace(/  private fun getBootTheme\(\): Int \{[\s\S]*?\r?\n  \}\r?\n(?:\r?\n)?/, bootThemeMethod);
+      contents = contents.replace(/ {2}private fun getBootTheme\(\): Int \{[\s\S]*?\r?\n {2}\}\r?\n(?:\r?\n)?/, bootThemeMethod);
     } else {
       contents = contents.replace(
         /class MainActivity\s*:\s*ReactActivity\(\)\s*\{\n/,

@@ -1,10 +1,8 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import React, { useEffect, useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  Pressable,
   Switch,
   ToastAndroid,
-  TouchableOpacity,
   View,
   TextInput,
   Keyboard,
@@ -27,14 +25,12 @@ import {
 import { useM3Colors } from '../../../theme/M3PaletteContext';
 import AppText from '../../../components/ui/Text';
 import DropdownField from '../../../components/ui/DropdownField';
-import {useTVFocusBorderColor} from '../../../lib/tv/useTVFocusBorderColor';
 import {TVFocusable} from '../../../components/tv';
 import {findNodeHandle} from 'react-native';
 import useTVNavigationStore from '../../../lib/zustand/tvNavigationStore';
 
 const DnsPreference = () => {
   const colors = useM3Colors();
-  const focusBorderColor = useTVFocusBorderColor();
 
   const [warpEnabled, setWarpEnabledState] = useState<boolean>(
     settingsStorage.isWarpEnabled(),

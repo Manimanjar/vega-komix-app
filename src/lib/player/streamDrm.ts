@@ -5,7 +5,7 @@ import type {StreamDrm} from '../providers/types';
 const HEX_KEY = /^[0-9a-f]{32}$/i;
 const base64url = (hex: string) =>
   Buffer.from(hex, 'hex').toString('base64')
-    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+    .replace(/[=]/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 
 /** Convert provider data into the player's DRM contract. Never log key material. */
 export function getStreamDrm(drm?: StreamDrm): Drm | undefined {

@@ -31,7 +31,6 @@ interface ContentOverviewProps {
   backButtonRef?: React.RefObject<View | null>;
   onBackButtonLayout?: () => void;
   exploreRef?: React.RefObject<View | null>;
-  onOpenWeb?: () => void;
   onSearchTitle: () => void;
   onToggleLibrary: () => void;
   onToggleSynopsis: () => void;
@@ -166,7 +165,6 @@ const ContentOverview: React.FC<ContentOverviewProps> = ({
   onOpenMenu,
   backButtonRef,
   onBackButtonLayout,
-  onOpenWeb,
   onToggleLibrary,
   onToggleSynopsis,
   providerName,
