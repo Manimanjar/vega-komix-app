@@ -687,7 +687,12 @@ class RemoteDeliveryModule(
                     @Suppress("DEPRECATION")
                     val selector = CastContext.getSharedInstance(reactContext.applicationContext).mergedSelector
                         ?: throw IllegalStateException("Google Cast is not initialised")
-                    val callback = object : MediaRouter.Callback() {}
+                    val callback = object : MediaRouter.Callback() {
+                        override fun onRouteAdded(route: MediaRouter.Route) {}
+                        override fun onRouteRemoved(route: MediaRouter.Route) {}
+                        override fun onRouteUpdated(route: MediaRouter.Route) {}
+                        override fun onRoutesChanged() {}
+                    }
                     MediaRouter.getInstance(reactContext).addCallback(
                         selector,
                         callback,
