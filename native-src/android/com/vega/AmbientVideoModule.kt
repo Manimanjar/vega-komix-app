@@ -117,14 +117,6 @@ class AmbientVideoModule(context: ReactApplicationContext) : ReactContextBaseJav
         return null
     }
 
-    private fun findVideoView(view: View?): View? {
-        if (view is TextureView || view is SurfaceView) return view
-        if (view is ViewGroup) for (i in 0 until view.childCount) {
-            findVideoView(view.getChildAt(i))?.let { return it }
-        }
-        return null
-    }
-
     @ReactMethod
     fun hdrStatus(reactTag: Int, promise: Promise) {
         UiThreadUtil.runOnUiThread {

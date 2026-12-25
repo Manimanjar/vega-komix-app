@@ -50,6 +50,22 @@ test('parity check normalizes only the package rename and catches drift', () => 
   }
 });
 
+test('native sources do not reference undeclared Cast/MediaRouter SDKs or nonexistent view APIs', () => {
+  const root = path.resolve(__dirname, '../..');
+  const dirs = [
+    path.join(root, 'native-src/android/com/vega'),
+    path.join(root, 'android/app/src/main/java/com/vegakomix/app'),
+  ];
+  for (const dir of dirs) {
+    for (const name of fs.readdirSync(dir).filter(file => file.endsWith('.kt'))) {
+      const content = fs.readFileSync(path.join(dir, name), 'utf8');
+      assert.doesNotMatch(content, /import androidx\.mediarouter\./, `${name} imports undeclared MediaRouter`);
+      assert.doesNotMatch(content, /import com\.google\.android\.gms\.cast\./, `${name} imports undeclared Cast SDK`);
+      assert.doesNotMatch(content, /\bvideoDecoderStatus\b/, `${name} references nonexistent videoDecoderStatus`);
+    }
+  }
+});
+
 test('parity check catches missing or changed jniLibs', () => {
   const f = fixture();
   try {
