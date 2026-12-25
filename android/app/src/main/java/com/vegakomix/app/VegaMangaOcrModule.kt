@@ -3,7 +3,11 @@ package com.vegakomix.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapRegionDecoder
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.Rect
 import android.util.Base64
 import com.facebook.react.bridge.Arguments
@@ -135,10 +139,14 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                 // into vertical tiles instead of being shrunk to a unreadable
                 // sliver (a 800x10000 strip used to become 128px wide).
                 val isTallStrip = srcH > srcW * 2.0
+                // Low-resolution pages/strips are upscaled for OCR (small
+                // manga fonts are often below ML Kit's comfortable glyph
+                // height), while large scans are still downscaled to the same
+                // memory-safe target as before.
                 val scale = if (isTallStrip) {
-                    min(1.0, MAX_STRIP_WIDTH / srcW.toDouble())
+                    min(MAX_OCR_UPSCALE, MAX_STRIP_WIDTH / srcW.toDouble())
                 } else {
-                    min(1.0, MAX_NORMAL_SIDE / max(srcW, srcH).toDouble())
+                    min(MAX_OCR_UPSCALE, MAX_NORMAL_SIDE / max(srcW, srcH).toDouble())
                 }
                 val scaledW = max(1, (srcW * scale).roundToInt())
                 // Tile in original-pixel space. Using ceil keeps a normal
@@ -173,54 +181,111 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                     }
                 }
 
+                fun collectLines(
+                    visionText: Text,
+                    geometryBitmap: Bitmap,
+                    colorBitmap: Bitmap,
+                    spec: TileSpec,
+                    dst: ArrayList<WritableMap>
+                ) {
+                    val tw = geometryBitmap.width.toFloat()
+                    val th = geometryBitmap.height.toFloat()
+                    for (block in visionText.textBlocks) {
+                        for (line in block.lines) {
+                            val text = line.text.trim()
+                            val box = line.boundingBox ?: continue
+                            if (text.isEmpty() || box.width() <= 0 || box.height() <= 0) continue
+
+                            val left = max(0, box.left)
+                            val top = max(0, box.top)
+                            val right = min(geometryBitmap.width, box.right)
+                            val bottom = min(geometryBitmap.height, box.bottom)
+                            if (right <= left || bottom <= top) continue
+
+                            // Always sample colors from the original tile so an
+                            // enhanced grayscale retry still yields true colors.
+                            val style = sampleBoxStyle(colorBitmap, Rect(left, top, right, bottom))
+                            val isVertical = (bottom - top) > (right - left) * 1.35f
+
+                            // Map from tile-local pixels back to original image pixels.
+                            val xRatio = left.toFloat() / tw
+                            val yRatio = (spec.top + top.toFloat() * spec.height / th) / srcH.toFloat()
+                            val wRatio = (right - left).toFloat() / tw
+                            val hRatio = (bottom - top).toFloat() * spec.height / th / srcH.toFloat()
+
+                            val lineMap = Arguments.createMap()
+                            lineMap.putString("text", text)
+                            lineMap.putInt("x", max(0, (xRatio * srcW).roundToInt()))
+                            lineMap.putInt("y", max(0, (yRatio * srcH).roundToInt()))
+                            lineMap.putInt("w", max(1, (wRatio * srcW).roundToInt()))
+                            lineMap.putInt("h", max(1, (hRatio * srcH).roundToInt()))
+                            lineMap.putString("bgColor", style.bgHex)
+                            lineMap.putString("textColor", style.fgHex)
+                            lineMap.putString("fontWeight", style.fontWeight)
+                            lineMap.putBoolean("isVertical", isVertical)
+                            dst.add(lineMap)
+                        }
+                    }
+                }
+
                 fun processTile(
                     tileBitmap: Bitmap,
                     spec: TileSpec,
-                    hint: String
+                    hint: String,
+                    allowEnhancedRetry: Boolean
                 ): TileOutcome? {
-                    ocrTimedOut.set(false)
+                    var tileTimedOut = false
                     try {
+                        ocrTimedOut.set(false)
                         val inputImage = InputImage.fromBitmap(tileBitmap, 0)
-                        val (visionText, tileScript) = runRecognizerForHint(inputImage, hint)
+                        val first = runRecognizerForHint(inputImage, hint)
+                        tileTimedOut = ocrTimedOut.get() == true
+                        var visionText = first.first
+                        var tileScript = first.second
                         val maps = ArrayList<WritableMap>()
-                        val tw = tileBitmap.width.toFloat()
-                        val th = tileBitmap.height.toFloat()
+                        collectLines(visionText, tileBitmap, tileBitmap, spec, maps)
 
-                        for (block in visionText.textBlocks) {
-                            for (line in block.lines) {
-                                val text = line.text.trim()
-                                val box = line.boundingBox ?: continue
-                                if (text.isEmpty() || box.width() <= 0 || box.height() <= 0) continue
-
-                                val left = max(0, box.left)
-                                val top = max(0, box.top)
-                                val right = min(tileBitmap.width, box.right)
-                                val bottom = min(tileBitmap.height, box.bottom)
-                                if (right <= left || bottom <= top) continue
-
-                                val style = sampleBoxStyle(tileBitmap, Rect(left, top, right, bottom))
-                                val isVertical = (bottom - top) > (right - left) * 1.35f
-
-                                // Map from tile-local pixels back to original image pixels.
-                                val xRatio = left.toFloat() / tw
-                                val yRatio = (spec.top + top.toFloat() * spec.height / th) / srcH.toFloat()
-                                val wRatio = (right - left).toFloat() / tw
-                                val hRatio = (bottom - top).toFloat() * spec.height / th / srcH.toFloat()
-
-                                val lineMap = Arguments.createMap()
-                                lineMap.putString("text", text)
-                                lineMap.putInt("x", max(0, (xRatio * srcW).roundToInt()))
-                                lineMap.putInt("y", max(0, (yRatio * srcH).roundToInt()))
-                                lineMap.putInt("w", max(1, (wRatio * srcW).roundToInt()))
-                                lineMap.putInt("h", max(1, (hRatio * srcH).roundToInt()))
-                                lineMap.putString("bgColor", style.bgHex)
-                                lineMap.putString("textColor", style.fgHex)
-                                lineMap.putString("fontWeight", style.fontWeight)
-                                lineMap.putBoolean("isVertical", isVertical)
-                                maps.add(lineMap)
+                        var recognizedChars = 0
+                        for (m in maps) {
+                            recognizedChars += (m.getString("text") ?: "").trim().length
+                        }
+                        // Recovery pass for low-contrast / stylized / busy-art
+                        // tiles where the first pass found (almost) nothing:
+                        // retry on a high-contrast grayscale copy.
+                        if (allowEnhancedRetry && !tileTimedOut && recognizedChars < 2) {
+                            val enhanced = enhanceForOcr(tileBitmap)
+                            if (enhanced != null) {
+                                var enhancedTimedOut = false
+                                try {
+                                    ocrTimedOut.set(false)
+                                    val second = runRecognizerForHint(
+                                        InputImage.fromBitmap(enhanced, 0),
+                                        hint
+                                    )
+                                    enhancedTimedOut = ocrTimedOut.get() == true
+                                    if (second.first.text.isNotBlank()) {
+                                        collectLines(second.first, enhanced, tileBitmap, spec, maps)
+                                        tileScript = second.second
+                                        visionText = second.first
+                                    }
+                                } catch (_: Exception) {
+                                } finally {
+                                    if (!enhancedTimedOut) {
+                                        try {
+                                            enhanced.recycle()
+                                        } catch (_: Exception) {
+                                        }
+                                    }
+                                }
+                                ocrTimedOut.set(tileTimedOut)
                             }
                         }
-                        return TileOutcome(maps, tileScript, visionText.text.isNotBlank())
+
+                        return TileOutcome(
+                            maps,
+                            tileScript,
+                            visionText.text.isNotBlank() || maps.isNotEmpty()
+                        )
                     } catch (_: OutOfMemoryError) {
                         // Recycle in finally and let other tiles/fallback proceed.
                         return null
@@ -229,7 +294,7 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                         // other tile was recognized.
                         return null
                     } finally {
-                        if (ocrTimedOut.get() != true) {
+                        if (!tileTimedOut) {
                             try {
                                 tileBitmap.recycle()
                             } catch (_: Exception) {
@@ -307,9 +372,13 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                             }
                         }
 
-                        fun recognizeTile(spec: TileSpec, hint: String): TileOutcome? {
+                        fun recognizeTile(
+                            spec: TileSpec,
+                            hint: String,
+                            allowEnhanced: Boolean
+                        ): TileOutcome? {
                             val tileBitmap = decodeTile(spec) ?: return null
-                            return processTile(tileBitmap, spec, hint)
+                            return processTile(tileBitmap, spec, hint, allowEnhanced)
                         }
 
                         // Lock the script on the first tile that actually has
@@ -327,7 +396,7 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                         }
                         for (spec in specs) {
                             if (lockedHint == null) {
-                                val outcome = recognizeTile(spec, "auto")
+                                val outcome = recognizeTile(spec, "auto", specs.size <= 4)
                                 recordOutcome(outcome)
                                 if (outcome?.hasText == true) {
                                     lockedHint = hintForScript(outcome.script)
@@ -340,7 +409,7 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                         if (restSpecs.isNotEmpty()) {
                             val hintForRest = lockedHint ?: "auto"
                             val futures = restSpecs.map { spec ->
-                                tileExecutor.submit(Callable<TileOutcome?> { recognizeTile(spec, hintForRest) })
+                                tileExecutor.submit(Callable<TileOutcome?> { recognizeTile(spec, hintForRest, true) })
                             }
                             for (future in futures) {
                                 val outcome = try {
@@ -368,7 +437,8 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                         processTile(
                             bitmap,
                             TileSpec(0, srcH, bitmap.width, bitmap.height),
-                            languageHint
+                            languageHint,
+                            true
                         )
                     )
                 }
@@ -507,6 +577,38 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                 } catch (_: Exception) {
                 }
             }
+        }
+    }
+
+    /**
+     * High-contrast grayscale copy used as a second OCR attempt when the
+     * original tile yields no text (colored bubbles, soft scans, text drawn
+     * directly over busy artwork). Standard Android graphics APIs only.
+     */
+    private fun enhanceForOcr(source: Bitmap): Bitmap? {
+        return try {
+            val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val gray = ColorMatrix().apply { setSaturation(0f) }
+            val contrast = 1.7f
+            val shift = -(contrast - 1f) * 128f
+            val contrastMatrix = ColorMatrix(
+                floatArrayOf(
+                    contrast, 0f, 0f, 0f, shift,
+                    0f, contrast, 0f, 0f, shift,
+                    0f, 0f, contrast, 0f, shift,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            gray.postConcat(contrastMatrix)
+            paint.colorFilter = ColorMatrixColorFilter(gray)
+            canvas.drawBitmap(source, 0f, 0f, paint)
+            out
+        } catch (_: OutOfMemoryError) {
+            null
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -956,6 +1058,7 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
 
     companion object {
         private const val MAX_NORMAL_SIDE = 1600.0
+        private const val MAX_OCR_UPSCALE = 2.0
         private const val MAX_STRIP_WIDTH = 1200.0
         private const val MAX_TILE_SIDE = 1600.0
         private const val MAX_IMAGE_DIMENSION = 20000

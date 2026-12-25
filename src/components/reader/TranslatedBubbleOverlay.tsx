@@ -12,7 +12,6 @@ import AppText from '../ui/Text';
 import {settingsStorage} from '../../lib/storage';
 import type {TranslatedBubble} from '../../lib/translator/mangaTranslatorEngine';
 import {
-  fitFontSizeToBox,
   resolveBubbleMaskLayout,
   resolveFontStyle,
   type OverlayLayoutOptions,
@@ -60,6 +59,7 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
           ...layoutOptions,
           isVertical: bubble.isVertical,
           text: bubble.translatedText,
+          fontWeight: bubbleStyle === 'autoMatch' ? bubble.fontWeight : undefined,
         },
       ),
     [
@@ -67,6 +67,8 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
       bubble.fontRatio,
       bubble.isVertical,
       bubble.translatedText,
+      bubble.fontWeight,
+      bubbleStyle,
       renderedWidth,
       renderedHeight,
       layoutOptions.contentFit,
@@ -98,41 +100,11 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
     [bubbleStyle, bubble.fontWeight, resolvedColors.bg, resolvedColors.fg],
   );
 
-  const fontSize = useMemo(
-    () =>
-      layout.fittedFontSize ||
-      fitFontSizeToBox(
-        bubble.translatedText,
-        Math.max(1, layout.mask.width - 2),
-        Math.max(1, layout.mask.height - 1),
-        layout.preferredFontSize,
-      ),
-    [
-      bubble.translatedText,
-      layout.fittedFontSize,
-      layout.mask.width,
-      layout.mask.height,
-      layout.preferredFontSize,
-    ],
-  );
+  const displayText = layout.lines.join('\n');
+  const fontSize = layout.fittedFontSize;
 
   return (
     <>
-      {/* Soft feathered edge behind the mask so it blends into the artwork. */}
-      <View
-        pointerEvents="none"
-        style={[
-          styles.maskFeather,
-          {
-            left: layout.mask.left - 2,
-            top: layout.mask.top - 2,
-            width: layout.mask.width + 4,
-            height: layout.mask.height + 4,
-            backgroundColor: resolvedColors.bg,
-            borderRadius: layout.borderRadius + 2,
-          },
-        ]}
-      />
       <TouchableOpacity
         activeOpacity={0.94}
         accessibilityRole="button"
@@ -152,12 +124,17 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
         ]}>
         <AppText
           allowFontScaling={false}
+          numberOfLines={Math.max(1, layout.lines.length)}
+          ellipsizeMode="clip"
+          textBreakStrategy="simple"
+          android_hyphenationFrequency="none"
           style={[
             styles.bubbleText,
             {
               color: textStyle.color,
+              fontFamily: textStyle.fontFamily,
               fontSize,
-              lineHeight: Math.round(fontSize * 1.14),
+              lineHeight: layout.lineHeight,
               fontWeight: textStyle.fontWeight,
               fontStyle: textStyle.fontStyle,
               textShadowColor: textStyle.textShadowColor,
@@ -165,7 +142,7 @@ const SingleBubbleView = React.memo<SingleBubbleProps>(({
               textShadowOffset: textStyle.textShadowOffset,
             },
           ]}>
-          {bubble.translatedText}
+          {displayText}
         </AppText>
         {layout.needsExpand && (
           <View pointerEvents="none" style={styles.expandHint}>
@@ -323,10 +300,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
-  },
-  maskFeather: {
-    position: 'absolute',
-    opacity: 0.42,
   },
   expandHint: {
     position: 'absolute',

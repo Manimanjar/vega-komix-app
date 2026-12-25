@@ -650,6 +650,8 @@ class MangaTranslatorEngine {
     succeeded: boolean;
     errorReason?: string;
     scriptUsed?: 'jpn' | 'kor' | 'chs' | 'eng';
+    imageWidth?: number;
+    imageHeight?: number;
   }> {
     const ocrModule = (NativeModules as any)?.VegaMangaOcr;
     if (!ocrModule || typeof ocrModule.recognizeTextAndColors !== 'function') {
@@ -713,7 +715,7 @@ class MangaTranslatorEngine {
         });
       }
 
-      return {lines: rawLines, succeeded: true, scriptUsed};
+      return {lines: rawLines, succeeded: true, scriptUsed, imageWidth: imgW, imageHeight: imgH};
     } catch (err: any) {
       const code = err?.code ? `${err.code}: ` : '';
       return {
@@ -755,6 +757,8 @@ class MangaTranslatorEngine {
     ocrEngine: 'mlKit' | 'ocrSpace';
     fallbackNotice?: string;
     scriptUsed?: 'jpn' | 'kor' | 'chs' | 'eng';
+    imageWidth?: number;
+    imageHeight?: number;
   }> {
     if (!imageUrl) return {lines: [], ocrEngine: 'mlKit'};
 
@@ -782,6 +786,8 @@ class MangaTranslatorEngine {
           lines: mlRes.lines,
           ocrEngine: 'mlKit',
           scriptUsed: mlRes.scriptUsed,
+          imageWidth: mlRes.imageWidth,
+          imageHeight: mlRes.imageHeight,
         };
       }
 
@@ -790,7 +796,12 @@ class MangaTranslatorEngine {
         // page. Retry with cloud OCR when the user enabled it; otherwise
         // return an uncached empty result so a future visit can try again.
         if (!cloudFallbackAllowed) {
-          return {lines: [], ocrEngine: 'mlKit'};
+          return {
+            lines: [],
+            ocrEngine: 'mlKit',
+            imageWidth: mlRes.imageWidth,
+            imageHeight: mlRes.imageHeight,
+          };
         }
         fallbackNotice = 'ML Kit found no text -> Retrying with Cloud OCR.space';
       } else {
@@ -867,6 +878,8 @@ class MangaTranslatorEngine {
     let ocrSuccess = false;
     let emptySuccess = false;
     let lastOcrError = '';
+    let ocrImageWidth = 0;
+    let ocrImageHeight = 0;
 
     const languageCandidates: string[] = [];
     const addLanguage = (lang: string) => {
@@ -955,6 +968,8 @@ class MangaTranslatorEngine {
               });
               if (maxW <= 0) maxW = 1000;
               if (maxH <= 0) maxH = 1500;
+              ocrImageWidth = maxW;
+              ocrImageHeight = maxH;
 
               // Extract each line with normalized bounding coordinates
               for (const l of lines) {
@@ -1087,14 +1102,23 @@ class MangaTranslatorEngine {
       } catch {}
     }
 
-    return {lines: rawLines, ocrEngine: 'ocrSpace', fallbackNotice};
+    return {
+      lines: rawLines,
+      ocrEngine: 'ocrSpace',
+      fallbackNotice,
+      imageWidth: ocrImageWidth || undefined,
+      imageHeight: ocrImageHeight || undefined,
+    };
   }
 
   /**
    * Spatial Bubble Merger: Group adjacent vertical columns (Japanese RTL 縦書き)
    * and horizontal lines (Korean/Western) into unified bubbles before translating
    */
-  public clusterLinesIntoSpeechBubbles(rawLines: RawLineBlock[]): RawLineBlock[] {
+  public clusterLinesIntoSpeechBubbles(
+    rawLines: RawLineBlock[],
+    imageDimensions?: {width?: number; height?: number},
+  ): RawLineBlock[] {
     if (rawLines.length <= 1) return rawLines;
 
     const n = rawLines.length;
@@ -1114,10 +1138,26 @@ class MangaTranslatorEngine {
       }
     };
 
-    // Tighten proximity thresholds (3.2% horizontal, 3.8% vertical) and keep
-    // different font sizes (e.g. SFX vs dialogue) separate.
-    const thresholdX = 0.032;
-    const thresholdY = 0.038;
+    // Work in common "fraction of image height" units so vertical and
+    // horizontal gaps can be compared on tall webtoon strips as well as on
+    // portrait manga pages (a fixed ratio of page height previously made the
+    // vertical allowance huge on very tall images and merged separate bubbles).
+    const width = Number(imageDimensions?.width) || 0;
+    const height = Number(imageDimensions?.height) || 0;
+    const aspect = width > 0 && height > 0 ? width / height : 0.7;
+    const units = rawLines.map(line => {
+      const x = (line.box.xRatio || 0) * aspect;
+      const w = Math.max(1e-5, (line.box.wRatio || 0) * aspect);
+      const y = line.box.yRatio || 0;
+      const h = Math.max(1e-5, line.box.hRatio || 0);
+      return {
+        x,
+        y,
+        w,
+        h,
+        vertical: Boolean(line.isVertical) || h > w * 1.35,
+      };
+    });
 
     const isDarkHex = (hex?: string): boolean | null => {
       if (!hex || !hex.startsWith('#') || hex.length < 7) return null;
@@ -1128,25 +1168,93 @@ class MangaTranslatorEngine {
       return 0.299 * r + 0.587 * g + 0.114 * b <= 140;
     };
 
+    const lineGlyphRatio = (index: number): number => {
+      const explicit = rawLines[index].fontRatio;
+      if (typeof explicit === 'number' && explicit > 0) return explicit;
+      // Fall back to the box size in common units; a fixed 2% default was far
+      // too large on tall webtoon strips and merged unrelated bubbles.
+      const u = units[index];
+      return Math.max(0.003, (u.vertical ? u.w : u.h) * 0.84);
+    };
+
+    const canMerge = (i: number, j: number, scale: number, maxSizeRatio = 1.6): boolean => {
+      const fA = lineGlyphRatio(i);
+      const fB = lineGlyphRatio(j);
+      const sizeRatio = Math.max(fA, fB) / Math.max(Math.min(fA, fB), 0.001);
+      if (sizeRatio > maxSizeRatio) return false;
+
+      const darkA = isDarkHex(rawLines[i].bgColor);
+      const darkB = isDarkHex(rawLines[j].bgColor);
+      if (darkA !== null && darkB !== null && darkA !== darkB) return false;
+
+      const a = units[i];
+      const b = units[j];
+      const gapX = Math.max(0, Math.max(a.x, b.x) - Math.min(a.x + a.w, b.x + b.w));
+      const gapY = Math.max(0, Math.max(a.y, b.y) - Math.min(a.y + a.h, b.y + b.h));
+      const glyph = Math.max(fA, fB, 0.004);
+
+      if (a.vertical && b.vertical) {
+        // Japanese vertical columns in one bubble: adjacent columns are close
+        // horizontally and share roughly the same vertical span.
+        const maxColW = Math.max(a.w, b.w);
+        const maxH = Math.max(a.h, b.h);
+        const minH = Math.min(a.h, b.h);
+        const centerYA = a.y + a.h / 2;
+        const centerYB = b.y + b.h / 2;
+        const xOk = gapX <= Math.max(maxColW * 1.15, glyph * 0.9) * scale;
+        const yOk =
+          gapY <= Math.max(minH * 0.35, glyph * 0.6) * scale &&
+          Math.abs(centerYA - centerYB) <= (maxH * 0.75 + glyph) * scale;
+        return xOk && yOk;
+      }
+
+      if (!a.vertical && !b.vertical) {
+        // Horizontal lines in one bubble: close vertically and horizontally
+        // overlapping/centered/left-aligned. Side-by-side bubbles on the same
+        // row fail the center-distance test.
+        const maxW = Math.max(a.w, b.w);
+        const maxH = Math.max(a.h, b.h);
+        const centerXA = a.x + a.w / 2;
+        const centerXB = b.x + b.w / 2;
+        const yOk = gapY <= Math.max(maxH * 0.85, glyph * 1.2) * scale;
+        const xOk =
+          Math.abs(centerXA - centerXB) <= (maxW * 0.55 + glyph * 0.35) * scale;
+        return xOk && yOk;
+      }
+
+      // Mixed orientation (short square kana next to vertical columns, etc.):
+      // only merge when both gaps are tight relative to glyph size.
+      const tightX = gapX <= Math.max(glyph * 1.0, Math.min(a.w, b.w) * 0.9) * scale;
+      const tightY = gapY <= Math.max(glyph * 1.0, Math.min(a.h, b.h) * 0.9) * scale;
+      return tightX && tightY;
+    };
+
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
-        const bA = rawLines[i].box;
-        const bB = rawLines[j].box;
-
-        const fA = rawLines[i].fontRatio || 0.02;
-        const fB = rawLines[j].fontRatio || 0.02;
-        const sizeRatio = Math.max(fA, fB) / Math.max(Math.min(fA, fB), 0.001);
-        if (sizeRatio > 1.6) continue;
-
-        const darkA = isDarkHex(rawLines[i].bgColor);
-        const darkB = isDarkHex(rawLines[j].bgColor);
-        if (darkA !== null && darkB !== null && darkA !== darkB) continue;
-
-        const gapX = Math.max(0, Math.max(bA.xRatio, bB.xRatio) - Math.min(bA.xRatio + bA.wRatio, bB.xRatio + bB.wRatio));
-        const gapY = Math.max(0, Math.max(bA.yRatio, bB.yRatio) - Math.min(bA.yRatio + bA.hRatio, bB.yRatio + bB.hRatio));
-
-        if (gapX <= thresholdX && gapY <= thresholdY) {
+        if (canMerge(i, j, 1)) {
           union(i, j);
+        }
+      }
+    }
+
+    // Second pass: isolated short fragments (a single kana/word that OCR saw
+    // separately due to a curved/slanted line break) attach to a nearby larger
+    // cluster when they are within a slightly wider distance and match style.
+    const compactLength = (text: string): number =>
+      (text || '').replace(/[\s!-/:-@[-`{-~\u3000-\u303f\uff00-\uffef]/g, '').length;
+    for (let i = 0; i < n; i++) {
+      if (compactLength(rawLines[i].text) > 2) continue;
+      const rootI = find(i);
+      const clusterSizeI = parent.reduce((count, _, idx) => count + (find(idx) === rootI ? 1 : 0), 0);
+      if (clusterSizeI !== 1) continue;
+      for (let j = 0; j < n; j++) {
+        if (i === j || find(i) === find(j)) continue;
+        const rootJ = find(j);
+        const clusterSizeJ = parent.reduce((count, _, idx) => count + (find(idx) === rootJ ? 1 : 0), 0);
+        if (clusterSizeJ < 2 && compactLength(rawLines[j].text) <= 2) continue;
+        if (canMerge(i, j, 1.35, 1.35)) {
+          union(i, j);
+          break;
         }
       }
     }
@@ -1170,9 +1278,13 @@ class MangaTranslatorEngine {
 
       // Check if cluster is predominantly Japanese vertical text
       const hasJapanese = lines.some(l => /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/.test(l.text));
-      const isPredominantlyVertical = lines.filter(l => l.isVertical).length >= lines.length / 2;
+      const isVerticalLine = (line: RawLineBlock): boolean =>
+        Boolean(line.isVertical) ||
+        (line.box.hRatio || 0) > (line.box.wRatio || 0) * aspect * 1.35;
+      const isPredominantlyVertical =
+        lines.filter(isVerticalLine).length >= lines.length / 2;
 
-      if (hasJapanese || isPredominantlyVertical) {
+      if (isPredominantlyVertical) {
         // Japanese Manga Vertical Reading Order: Right-to-Left columns, Top-to-Bottom
         lines.sort((a, b) => {
           const colDiff = b.box.xRatio - a.box.xRatio;
@@ -1180,7 +1292,8 @@ class MangaTranslatorEngine {
           return a.box.yRatio - b.box.yRatio; // top to bottom
         });
       } else {
-        // Korean / Western Horizontal Reading Order: Top-to-Bottom, Left-to-Right
+        // Horizontal reading order (Korean / Western / horizontal Japanese):
+        // Top-to-Bottom, Left-to-Right
         lines.sort((a, b) => {
           const rowDiff = a.box.yRatio - b.box.yRatio;
           if (Math.abs(rowDiff) > 0.02) return rowDiff; // top line first
@@ -1228,8 +1341,8 @@ class MangaTranslatorEngine {
         box: {
           xRatio: Math.max(0, minX - padX),
           yRatio: Math.max(0, minY - padY),
-          wRatio: Math.min(1 - minX, maxX - minX + padX * 2),
-          hRatio: Math.min(1 - minY, maxY - minY + padY * 2),
+          wRatio: Math.min(1 - Math.max(0, minX - padX), maxX - minX + padX * 2),
+          hRatio: Math.min(1 - Math.max(0, minY - padY), maxY - minY + padY * 2),
         },
       });
     });
@@ -1881,7 +1994,10 @@ class MangaTranslatorEngine {
       } else {
         const configuredSource = settingsStorage.getTranslationSourceLang();
         const targetCode = toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en');
-        const clusteredBubbles = this.clusterLinesIntoSpeechBubbles(ocrMeta.lines);
+        const clusteredBubbles = this.clusterLinesIntoSpeechBubbles(ocrMeta.lines, {
+          width: naturalWidth || ocrMeta.imageWidth,
+          height: naturalHeight || ocrMeta.imageHeight,
+        });
         // Filter out pure English bubbles before translating (bilingual/trilingual safe).
         // If the target language is not English, English lines are translated too
         // unless a line is already written in the target language.

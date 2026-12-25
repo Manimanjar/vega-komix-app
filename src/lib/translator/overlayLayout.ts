@@ -11,6 +11,8 @@ export interface OverlayLayoutOptions {
   isVertical?: boolean;
   /** Translated text, used to decide whether the mask needs widening. */
   text?: string;
+  /** Sampled weight of the original text, used for conservative measuring. */
+  fontWeight?: BubbleFontWeight;
 }
 
 export interface OverlayBoxLayout {
@@ -22,12 +24,21 @@ export interface OverlayBoxLayout {
   displayedHeight: number;
   /** Left edge of the displayed bitmap inside the overlay frame. */
   displayLeft: number;
+  /** Top edge of the displayed bitmap inside the overlay frame. */
+  displayTop: number;
   /** Pixel width of the displayed bitmap inside the overlay frame. */
   displayWidth: number;
 }
 
 export const MIN_READABLE_FONT_SIZE = 10;
-const MAX_VERTICAL_HORIZONTAL_EXPANSION = 2.2;
+export const LINE_HEIGHT_FACTOR = 1.18;
+
+/** How far a translation mask may grow around the OCR text box. */
+const VERTICAL_MAX_WIDTH_EXPANSION = 2.2;
+const VERTICAL_MAX_HEIGHT_EXPANSION = 1.3;
+const HORIZONTAL_MAX_WIDTH_EXPANSION = 1.55;
+const HORIZONTAL_MAX_HEIGHT_EXPANSION = 1.85;
+const EXPANSION_STEPS = 6;
 
 export type BubbleMaskShape = 'rounded' | 'capsule' | 'ellipse';
 
@@ -84,6 +95,7 @@ export function mapImageBoxToOverlay(
     height: h * displayH,
     displayedHeight: displayH,
     displayLeft: offsetX,
+    displayTop: offsetY,
     displayWidth: displayW,
   };
 }
@@ -101,16 +113,170 @@ function isWideChar(code: number): boolean {
 }
 
 export function averageGlyphWidthFactor(text: string): number {
-  let wide = 0;
-  let narrow = 0;
+  let total = 0;
+  let count = 0;
   for (const ch of text || '') {
     const code = ch.codePointAt(0) || 0;
-    if (isWideChar(code)) wide++;
-    else if (code > 0x20 && code !== 0xa0) narrow++;
+    total += estimateCharWidthFactor(ch, code);
+    count++;
   }
-  const total = wide + narrow;
-  if (total === 0) return 0.55;
-  return (wide * 0.98 + narrow * 0.53) / total;
+  if (count === 0) return 0.55;
+  return total / count;
+}
+
+function estimateCharWidthFactor(ch: string, code: number): number {
+  if (isWideChar(code)) return 1.0;
+  if (ch === ' ') return 0.28;
+  if (code < 0x20 || code === 0xa0) return 0;
+  // Narrow Latin glyphs
+  if ("iIl1.,:;'`|!¡".includes(ch)) return 0.3;
+  if ('fjrt()[]{}"-'.includes(ch)) return 0.38;
+  // Wide Latin glyphs
+  if (/[mwMW]/.test(ch)) return 0.9;
+  if (/[A-Z]/.test(ch)) return 0.68;
+  if (/[0-9]/.test(ch)) return 0.58;
+  return 0.55;
+}
+
+function weightWidthMultiplier(weight?: BubbleFontWeight): number {
+  if (weight === 'black') return 1.1;
+  if (weight === 'bold') return 1.05;
+  return 1.0;
+}
+
+/**
+ * Conservative advance-width estimate for a string in the reader font.
+ * Intentionally errs on the wide side so Android never has to break a word
+ * behind our back.
+ */
+export function measureTextWidth(
+  text: string,
+  fontSize: number,
+  fontWeight?: BubbleFontWeight,
+): number {
+  if (!text || fontSize <= 0) return 0;
+  let units = 0;
+  for (const ch of text) {
+    units += estimateCharWidthFactor(ch, ch.codePointAt(0) || 0);
+  }
+  return units * fontSize * weightWidthMultiplier(fontWeight);
+}
+
+export interface WrappedTextBlock {
+  lines: string[];
+  /** True when a single unbreakable word is wider than maxWidth. */
+  overflow: boolean;
+  widestLineWidth: number;
+  longestWordWidth: number;
+}
+
+const WRAP_TOKEN_REGEX =
+  /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|[^\s\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]+|\s+/g;
+
+/**
+ * Greedy line breaking that preserves whole words. Latin words (including
+ * hyphenated compounds) are never split; only spaces and CJK character
+ * boundaries are valid break opportunities. If a single token cannot fit on
+ * an empty line, `overflow` is set so the caller can shrink the font instead
+ * of slicing the word in half.
+ */
+export function wrapTextToLines(
+  text: string,
+  maxWidth: number,
+  fontSize: number,
+  fontWeight?: BubbleFontWeight,
+): WrappedTextBlock {
+  const clean = (text || '').replace(/\r/g, '');
+  const widthLimit = Math.max(1, maxWidth);
+  const lines: string[] = [];
+  let overflow = false;
+  let widestLineWidth = 0;
+  let longestWordWidth = 0;
+
+  const measure = (s: string) => measureTextWidth(s, fontSize, fontWeight);
+
+  if (!clean.trim() || fontSize <= 0) {
+    return {lines: [''], overflow: false, widestLineWidth: 0, longestWordWidth: 0};
+  }
+
+  for (const paragraph of clean.split('\n')) {
+    const trimmed = paragraph.trim();
+    if (!trimmed) {
+      lines.push('');
+      continue;
+    }
+    const tokens = trimmed.match(WRAP_TOKEN_REGEX) || [];
+    let current = '';
+    let pendingSpace = false;
+
+    const pushLine = () => {
+      const finalLine = current.replace(/\s+$/g, '');
+      lines.push(finalLine);
+      widestLineWidth = Math.max(widestLineWidth, measure(finalLine));
+      current = '';
+      pendingSpace = false;
+    };
+
+    for (const token of tokens) {
+      if (/^\s+$/.test(token)) {
+        if (current) pendingSpace = true;
+        continue;
+      }
+      const isCjk = token.length === 1 && isWideChar(token.codePointAt(0) || 0);
+      const wordWidth = measure(token);
+      if (!isCjk) {
+        longestWordWidth = Math.max(longestWordWidth, wordWidth);
+      }
+
+      if (!current) {
+        current = token;
+        if (wordWidth > widthLimit) overflow = true;
+        continue;
+      }
+
+      const separator = pendingSpace && !isCjkBreakNeeded(current, token) ? ' ' : '';
+      const candidate = current + separator + token;
+      if (measure(candidate) <= widthLimit) {
+        current = candidate;
+        pendingSpace = false;
+        continue;
+      }
+
+      // Start a new line with this token.
+      pushLine();
+      if (/^[、。，．！？!?.,;:）」』】〉》\]]$/.test(token)) {
+        // Keep closing punctuation attached to the previous line when possible.
+        const prev = lines.pop();
+        if (prev !== undefined) {
+          lines.push(prev + token);
+          widestLineWidth = Math.max(widestLineWidth, measure(prev + token));
+          continue;
+        }
+      }
+      current = token;
+      if (wordWidth > widthLimit) overflow = true;
+    }
+    if (current || lines.length === 0) {
+      const finalLine = current.replace(/\s+$/g, '');
+      lines.push(finalLine);
+      widestLineWidth = Math.max(widestLineWidth, measure(finalLine));
+    }
+  }
+
+  return {
+    lines: lines.length > 0 ? lines : [''],
+    overflow,
+    widestLineWidth,
+    longestWordWidth,
+  };
+}
+
+function isCjkBreakNeeded(previous: string, next: string): boolean {
+  const last = previous.slice(-1);
+  const first = next.slice(0, 1);
+  const prevCode = last.codePointAt(0) || 0;
+  const nextCode = first.codePointAt(0) || 0;
+  return isWideChar(prevCode) && isWideChar(nextCode);
 }
 
 /** Rough greedy word-wrapping line count for a candidate font size. */
@@ -118,48 +284,66 @@ export function estimateWrappedLines(
   text: string,
   maxWidth: number,
   fontSize: number,
+  fontWeight?: BubbleFontWeight,
 ): number {
-  const clean = (text || '').replace(/\r/g, '');
-  if (!clean.trim() || maxWidth <= 0 || fontSize <= 0) return 1;
-  const factor = averageGlyphWidthFactor(clean);
-  const maxUnits = Math.max(0.5, maxWidth / (fontSize * factor));
-  let lines = 0;
-  for (const paragraph of clean.split('\n')) {
-    const trimmed = paragraph.trim();
-    if (!trimmed) {
-      lines += 1;
-      continue;
+  return wrapTextToLines(text, maxWidth, fontSize, fontWeight).lines.length;
+}
+
+export interface FittedTextBlock {
+  fontSize: number;
+  lineHeight: number;
+  lines: string[];
+  overflow: boolean;
+}
+
+function blockFits(
+  text: string,
+  maxWidth: number,
+  maxHeight: number,
+  fontSize: number,
+  fontWeight?: BubbleFontWeight,
+): boolean {
+  const wrapped = wrapTextToLines(text, maxWidth, fontSize, fontWeight);
+  if (wrapped.overflow) return false;
+  const lineHeight = Math.max(1, Math.round(fontSize * LINE_HEIGHT_FACTOR));
+  return wrapped.lines.length * lineHeight <= maxHeight + 0.01;
+}
+
+/**
+ * Pick the largest integer font size (<= preferredSize) whose wrapped block
+ * fits both dimensions without splitting any word. Always returns a block
+ * whose lines were computed for the returned font size.
+ */
+export function fitTextBlockToBox(
+  text: string,
+  boxWidth: number,
+  boxHeight: number,
+  preferredSize: number,
+  fontWeight?: BubbleFontWeight,
+): FittedTextBlock {
+  const width = Math.max(1, boxWidth);
+  const height = Math.max(1, boxHeight);
+  const maxSize = Math.max(5, Math.floor(preferredSize));
+  let best = 5;
+  let lo = 5;
+  let hi = maxSize;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (blockFits(text, width, height, mid, fontWeight)) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
     }
-    let current = 0;
-    let paragraphLines = 1;
-    // Break into wrap units: CJK characters individually, Latin words with spaces.
-    const units = trimmed.match(/[\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff]|[^\s\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff]+|\s+/g) || [];
-    for (const unit of units) {
-      if (/^\s+$/.test(unit)) {
-        current += unit.length * 0.5;
-        continue;
-      }
-      const unitUnits =
-        [...unit].reduce((sum, ch) => {
-          const code = ch.codePointAt(0) || 0;
-          return sum + (isWideChar(code) ? 1 / factor : 1);
-        }, 0) || 1;
-      if (current > 0 && current + unitUnits > maxUnits) {
-        paragraphLines += 1;
-        current = 0;
-      }
-      if (unitUnits > maxUnits) {
-        // A long token/CJK run wraps mid-token.
-        const extra = Math.ceil(unitUnits / maxUnits) - 1;
-        paragraphLines += extra;
-        current = unitUnits - extra * maxUnits;
-      } else {
-        current += unitUnits;
-      }
-    }
-    lines += paragraphLines;
   }
-  return Math.max(1, lines);
+  const wrapped = wrapTextToLines(text, width, best, fontWeight);
+  const lineHeight = Math.max(1, Math.round(best * LINE_HEIGHT_FACTOR));
+  return {
+    fontSize: best,
+    lineHeight,
+    lines: wrapped.lines,
+    overflow: wrapped.overflow,
+  };
 }
 
 export function fitFontSizeToBox(
@@ -167,18 +351,9 @@ export function fitFontSizeToBox(
   boxWidth: number,
   boxHeight: number,
   preferredSize: number,
+  fontWeight?: BubbleFontWeight,
 ): number {
-  const width = Math.max(1, boxWidth);
-  const height = Math.max(1, boxHeight);
-  const maxSize = Math.max(5, Math.min(preferredSize, height));
-  let size = maxSize;
-  while (size > 5) {
-    const lines = estimateWrappedLines(text, width, size);
-    const needed = lines * size * 1.14;
-    if (needed <= height) return Math.round(size);
-    size -= 0.5;
-  }
-  return 5;
+  return fitTextBlockToBox(text, boxWidth, boxHeight, preferredSize, fontWeight).fontSize;
 }
 
 export function detectBubbleMaskShape(
@@ -205,92 +380,174 @@ export function resolveMaskBorderRadius(
   return Math.min(minSide * 0.2, 12);
 }
 
+function expansionFactors(maxFactor: number): number[] {
+  const factors: number[] = [1];
+  if (maxFactor <= 1) return factors;
+  for (let i = 1; i <= EXPANSION_STEPS; i++) {
+    factors.push(1 + ((maxFactor - 1) * i) / EXPANSION_STEPS);
+  }
+  return factors;
+}
+
+export interface BubbleMaskLayout extends OverlayBoxLayout {
+  mask: {left: number; top: number; width: number; height: number};
+  preferredFontSize: number;
+  fittedFontSize: number;
+  lineHeight: number;
+  lines: string[];
+  needsExpand: boolean;
+  maskShape: BubbleMaskShape;
+  borderRadius: number;
+}
+
 export function resolveBubbleMaskLayout(
   box: BoundingBoxRatio,
   renderedWidth: number,
   renderedHeight: number,
   fontRatio: number | undefined,
   options: OverlayLayoutOptions = {},
-): OverlayBoxLayout & {
-  mask: {left: number; top: number; width: number; height: number};
-  preferredFontSize: number;
-  fittedFontSize: number;
-  needsExpand: boolean;
-  maskShape: BubbleMaskShape;
-  borderRadius: number;
-} {
+): BubbleMaskLayout {
   const mapped = mapImageBoxToOverlay(box, renderedWidth, renderedHeight, options);
   const rawW = Math.max(1, mapped.width);
   const rawH = Math.max(1, mapped.height);
-  // Minimal padding: OCR boxes are already around the glyphs; a handful of
-  // pixels hides anti-aliased glyph edges without growing a separate box.
-  const padX = Math.max(1, Math.min(6, Math.round(rawH * 0.045)));
-  const padY = Math.max(1, Math.min(5, Math.round(rawH * 0.045)));
-  const top = mapped.top - padY;
-  const baseHeight = rawH + padY * 2;
+
+  // Opaque padding around the OCR box hides anti-aliased glyph edges and
+  // slanted/curved strokes that overhang their bounding box. Kept within
+  // about 6px at normal page sizes so the mask stays tight to the source text.
+  const padX = Math.max(1, Math.min(6, Math.round(rawH * 0.12)));
+  const padY = Math.max(1, Math.min(6, Math.round(rawH * 0.1)));
   const baseWidth = rawW + padX * 2;
-  const baseLeft = mapped.left - padX;
+  const baseHeight = rawH + padY * 2;
+
   const preferred = fontRatio && fontRatio > 0
     ? fontRatio * mapped.displayedHeight
     : Math.min(rawH * 0.78, rawW * 0.7);
   const preferredFontSize = Math.max(6, Math.min(preferred, baseHeight));
   const text = options.text || '';
+  const weight = options.fontWeight;
   const isVerticalLike = Boolean(options.isVertical) || rawH > rawW * 1.35;
 
-  let width = baseWidth;
-  let left = baseLeft;
-  let fittedFontSize = text
-    ? fitFontSizeToBox(text, Math.max(1, baseWidth - 2), Math.max(1, baseHeight - 1), preferredFontSize)
-    : preferredFontSize;
+  // Text is drawn slightly inside the rounded mask so glyph corners never
+  // touch the rounded edge.
+  const textInsetX = Math.max(1, Math.min(4, Math.round(baseHeight * 0.04)));
+  const textInsetY = Math.max(1, Math.min(3, Math.round(baseHeight * 0.04)));
 
-  // Vertical Japanese boxes are narrow columns. Instead of squeezing
-  // horizontal translation down to an unreadable size, widen the mask
-  // horizontally within the displayed image bounds (capped so it never turns
-  // into an oversized floating bubble).
-  if (isVerticalLike && text && fittedFontSize < MIN_READABLE_FONT_SIZE) {
-    const boundsLeft = Math.max(0, mapped.displayLeft);
-    const boundsRight = Math.max(
-      boundsLeft + baseWidth,
-      Math.min(
-        Math.max(renderedWidth, mapped.displayLeft + mapped.displayWidth),
-        mapped.displayLeft + mapped.displayWidth,
-      ),
-    );
-    const maxAvailable = Math.max(baseWidth, boundsRight - boundsLeft);
-    const maxWidth = Math.min(baseWidth * MAX_VERTICAL_HORIZONTAL_EXPANSION, maxAvailable);
-    const center = mapped.left + rawW / 2;
-    let candidate = baseWidth;
-    while (candidate < maxWidth - 0.5) {
-      candidate = Math.min(maxWidth, Math.max(candidate + 1, candidate * 1.12));
-      const candidateFont = fitFontSizeToBox(
-        text,
-        Math.max(1, candidate - 2),
-        Math.max(1, baseHeight - 1),
-        preferredFontSize,
-      );
-      fittedFontSize = candidateFont;
-      if (candidateFont >= MIN_READABLE_FONT_SIZE) break;
+  // Visible region of the overlay frame, intersected with the displayed bitmap.
+  const boundsLeft = Math.max(0, mapped.displayLeft);
+  const boundsRight = Math.max(
+    boundsLeft,
+    Math.min(renderedWidth, mapped.displayLeft + mapped.displayWidth),
+  );
+  const boundsTop = Math.max(0, mapped.displayTop);
+  const boundsBottom = Math.max(
+    boundsTop,
+    Math.min(renderedHeight, mapped.displayTop + mapped.displayedHeight),
+  );
+  const boundsWidth = Math.max(0, boundsRight - boundsLeft);
+  const boundsHeight = Math.max(0, boundsBottom - boundsTop);
+
+  const centerX = mapped.left + rawW / 2;
+  const centerY = mapped.top + rawH / 2;
+
+  const placeMask = (width: number, height: number) => {
+    const clampedW = boundsWidth > 0 ? Math.min(width, boundsWidth) : width;
+    const clampedH = boundsHeight > 0 ? Math.min(height, boundsHeight) : height;
+    let left = centerX - clampedW / 2;
+    let top = centerY - clampedH / 2;
+    if (boundsWidth > 0) {
+      left = Math.max(boundsLeft, Math.min(left, boundsRight - clampedW));
     }
-    width = candidate;
-    const desiredLeft = center - width / 2;
-    left = Math.max(boundsLeft, Math.min(desiredLeft, boundsRight - width));
-    // Recompute after clamping if the mask had to shift.
-    fittedFontSize = fitFontSizeToBox(
-      text,
-      Math.max(1, width - 2),
-      Math.max(1, baseHeight - 1),
-      preferredFontSize,
-    );
+    if (boundsHeight > 0) {
+      top = Math.max(boundsTop, Math.min(top, boundsBottom - clampedH));
+    }
+    return {left, top, width: clampedW, height: clampedH};
+  };
+
+  const maskedBase = placeMask(baseWidth, baseHeight);
+  const maxWidthFactor = isVerticalLike
+    ? VERTICAL_MAX_WIDTH_EXPANSION
+    : HORIZONTAL_MAX_WIDTH_EXPANSION;
+  const maxHeightFactor = isVerticalLike
+    ? VERTICAL_MAX_HEIGHT_EXPANSION
+    : HORIZONTAL_MAX_HEIGHT_EXPANSION;
+
+  let chosenMask = maskedBase;
+  let chosenBlock: FittedTextBlock | null = null;
+
+  if (text.trim()) {
+    const widthFactors = expansionFactors(maxWidthFactor);
+    const heightFactors = expansionFactors(maxHeightFactor);
+    let bestScore: {fontSize: number; area: number; maxFactor: number} | null = null;
+
+    for (const wf of widthFactors) {
+      for (const hf of heightFactors) {
+        const candidate = placeMask(baseWidth * wf, baseHeight * hf);
+        const innerW = Math.max(1, candidate.width - textInsetX * 2);
+        const innerH = Math.max(1, candidate.height - textInsetY * 2);
+        const block = fitTextBlockToBox(
+          text,
+          innerW,
+          innerH,
+          preferredFontSize,
+          weight,
+        );
+        const area = wf * hf;
+        const maxFactor = Math.max(wf, hf);
+        const better =
+          !bestScore ||
+          block.fontSize > bestScore.fontSize ||
+          (block.fontSize === bestScore.fontSize &&
+            (area < bestScore.area - 1e-6 ||
+              (Math.abs(area - bestScore.area) <= 1e-6 && maxFactor < bestScore.maxFactor)));
+        if (better) {
+          bestScore = {fontSize: block.fontSize, area, maxFactor};
+          chosenMask = candidate;
+          chosenBlock = block;
+        }
+      }
+    }
   }
 
+  // The rounded corners may only cut into padding, never into the OCR text
+  // box, so the entire original text area stays covered by the opaque mask.
+  const coveragePad = Math.max(
+    0,
+    Math.min(
+      mapped.left - chosenMask.left,
+      mapped.top - chosenMask.top,
+      chosenMask.left + chosenMask.width - (mapped.left + rawW),
+      chosenMask.top + chosenMask.height - (mapped.top + rawH),
+    ),
+  );
   const maskShape = detectBubbleMaskShape(box, options.isVertical);
-  const borderRadius = resolveMaskBorderRadius(width, baseHeight, maskShape);
+  const desiredRadius = resolveMaskBorderRadius(
+    chosenMask.width,
+    chosenMask.height,
+    maskShape,
+  );
+  const borderRadius = Math.max(0, Math.min(desiredRadius, Math.floor(coveragePad)));
+
+  const finalBlock = chosenBlock || {
+    fontSize: Math.max(5, Math.floor(preferredFontSize)),
+    lineHeight: Math.max(1, Math.round(Math.max(5, Math.floor(preferredFontSize)) * LINE_HEIGHT_FACTOR)),
+    lines: [''],
+    overflow: false,
+  };
+  const fittedFontSize = Math.max(5, Math.floor(finalBlock.fontSize));
+
   return {
     ...mapped,
-    mask: {left, top, width, height: baseHeight},
+    mask: {
+      left: chosenMask.left,
+      top: chosenMask.top,
+      width: chosenMask.width,
+      height: chosenMask.height,
+    },
     preferredFontSize,
     fittedFontSize,
-    needsExpand: Boolean(text) && fittedFontSize < MIN_READABLE_FONT_SIZE,
+    lineHeight: finalBlock.lineHeight,
+    lines: finalBlock.lines,
+    needsExpand: Boolean(text.trim()) && fittedFontSize < MIN_READABLE_FONT_SIZE,
     maskShape,
     borderRadius,
   };
@@ -327,6 +584,7 @@ export function resolveFontStyle(
   textColor: string | undefined,
 ): {
   fontWeight: '400' | '700' | '900';
+  fontFamily: string;
   fontStyle: 'normal';
   color: string;
   textShadowColor?: string;
@@ -334,6 +592,8 @@ export function resolveFontStyle(
   textShadowOffset?: {width: number; height: number};
 } {
   const fontWeight = weight === 'black' ? '900' : weight === 'bold' ? '700' : '400';
+  const fontFamily =
+    weight === 'black' || weight === 'bold' ? 'Inter_700Bold' : 'Inter_400Regular';
   const isDark = (hex?: string): boolean => {
     if (!hex || !/^#[0-9a-fA-F]{6}$/.test(hex)) return false;
     const r = parseInt(hex.slice(1, 3), 16);
@@ -356,6 +616,7 @@ export function resolveFontStyle(
   if (lowContrast || !bgColor || !textColor) {
     return {
       fontWeight,
+      fontFamily,
       fontStyle: 'normal',
       color,
       textShadowColor: isDark(bgColor) ? 'rgba(0,0,0,0.85)' : 'rgba(255,255,255,0.9)',
@@ -365,6 +626,7 @@ export function resolveFontStyle(
   }
   return {
     fontWeight,
+    fontFamily,
     fontStyle: 'normal',
     color,
   };
