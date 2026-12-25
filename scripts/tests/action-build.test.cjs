@@ -36,7 +36,9 @@ function fixture({draft = true, existing = true, latest = 'commit', missingAab =
 
 test('APK workflow runs verification gates and only packages a release build', () => {
   const workflow = yaml.parse(fs.readFileSync(path.join(__dirname, '../../.github/workflows/build-android-apk.yml'), 'utf8'));
-  assert.deepEqual(workflow.on.push.branches.sort(), ['main', 'master', 'test-native-translator']);
+  assert.deepEqual(workflow.on.push.branches.sort(), ['main', 'master', 'test-native-translator', 'testing/**']);
+  const jobSteps = workflow.jobs.build.steps.map(step => step.name);
+  assert.ok(jobSteps.includes('Create or Update Testing Pre-Release'));
   assert.equal(workflow.concurrency['cancel-in-progress'], true);
   const job = workflow.jobs.build;
   assert.equal(job['runs-on'], 'ubuntu-latest');

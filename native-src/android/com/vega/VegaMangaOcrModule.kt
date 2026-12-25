@@ -264,6 +264,7 @@ class VegaMangaOcrModule(reactContext: ReactApplicationContext) :
                                     )
                                     enhancedTimedOut = ocrTimedOut.get() == true
                                     if (second.first.text.isNotBlank()) {
+                                        maps.clear()
                                         collectLines(second.first, enhanced, tileBitmap, spec, maps)
                                         tileScript = second.second
                                         visionText = second.first

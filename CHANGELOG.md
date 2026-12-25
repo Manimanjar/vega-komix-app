@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [6.2.19] - 2026-12-25
+
+### ✨ Reader Translation UX Overhaul, Better OCR Recall & Clean Bubble Lettering
+- **Version:** `6.2.19`
+- **Version Code:** `339`
+- **Release Date:** December 25, 2026
+- **Target OS:** Android 6.0+ (ARM64 / ARMv8.0-A+ & Universal)
+- **Application ID:** `com.vegakomix.app`
+
+### Fixed & Enhanced
+
+#### 💬 Translation Status UI, Progress Bubble & Engine Lifecycle
+- **Clear State Indicator:** Translation status now shows Off, On, Starting, Processing, Translating, Failed and Done states without a misleading green dot while off.
+- **Compact Progress Bubble:** Live percentage and OCR/translation stats render in a small animated bubble under the translate button.
+- **Reader Toasts & Cancellation:** Replaced oversized Android toasts with compact reader toasts; switching translation OFF cancels active jobs cleanly.
+- **Engine Lifecycle Races:** Fixed translator job lifecycle races so page results cannot overwrite newer sessions.
+
+#### 🔍 OCR Recall Improvements
+- **Native ML Kit Upscaling & Retry:** Low-resolution pages/strips are upscaled up to 2x before OCR, and low-contrast or empty tiles get a high-contrast grayscale retry while keeping original colors.
+- **Adaptive Bubble Clustering:** Clustering now uses page aspect ratio and glyph size, preventing merged bubbles on tall webtoon strips while still joining slanted/curved nearby fragments and keeping side-by-side bubbles separate.
+
+#### 🎨 Overlay Coverage & Whole-Word Wrapping
+- **Opaque Full Coverage:** Translation masks fully cover the original OCR text box with safe corner radii and no translucent feathering or ghosting.
+- **Font Matching & Size:** Uses sampled font weight/color with matching Inter family and expands the mask before shrinking font size, keeping text closer to the original.
+- **No Mid-Word Breaks:** Wrapping only happens at spaces and CJK boundaries; hyphenation is disabled and long words shrink to fit instead of splitting.
+
 ## [6.2.6] - 2026-12-06
 
 ### ✨ Synopsis Overhaul, Universal Auto-Translator, Portrait Resume & Category Sort Toggles
