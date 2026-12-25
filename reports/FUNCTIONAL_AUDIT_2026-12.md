@@ -68,6 +68,15 @@ node tests 23 pass / 3 fail.
 - `npx expo config`/`expo prebuild`: `sharp` native module missing for the local Android ARM64 toolchain.
 - On-device checks: TV focus trapping, haptics, biometric lock, DNS/Warp/ByeDPI toggles, OCR.space/LLM translation on device, remote cast/Play flows, local file/folder browsing, high-res image cleaning, backup/restore of all storage keys, and the release APK build/signing on CI.
 
+## Native compile fix (post-push CI failure)
+
+The first CI run for commit `ee7fca6` failed at the Gradle step (`Configure Keystore & Compile APK`). Root causes in the re-synced Kotlin files:
+
+- `AmbientVideoModule.kt` referenced a nonexistent `View.videoDecoderStatus` property.
+- `RemoteDeliveryModule.kt` created an anonymous `MediaRouter.Callback` without implementing its abstract methods.
+
+Fix (commit `da0c999`): restored the stub decoder values in `AmbientVideoModule.kt` and added the four required `MediaRouter.Callback` overrides (`onRouteAdded`, `onRouteRemoved`, `onRouteUpdated`, `onRoutesChanged`) in both the Android and `native-src` copies. Native parity still passes (49 files).
+
 ## Residual notes
 
 - `react-hooks/exhaustive-deps` and `react-hooks/rules-of-hooks` are still disabled in `.eslintrc.js` (pre-existing policy); hook violations found during the audit (e.g., missing deps in `ReaderScreen`, `SearchResults`, `Extensions`, `Library`, `Downloads`, `ScrollList`, `TmdbApiKeyPreference`) were left as-is to avoid risky refactor churn. They are candidates for a follow-up dedicated pass.
