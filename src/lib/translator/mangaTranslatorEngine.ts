@@ -87,14 +87,29 @@ export interface PageTranslationResult {
   errorMessage?: string;
   sourceLang?: string;
   targetLang?: string;
+  /** True when the job was cancelled (toggle OFF / chapter switch / config change). */
+  aborted?: boolean;
 }
 
 export type TranslationStatus = 'idle' | 'translating' | 'translated' | 'error';
 
+export type TranslationJobStage = 'ocr' | 'translating';
+
+export interface ActiveTranslationJob {
+  chapterId: string;
+  pageIndex: number;
+  stage: TranslationJobStage;
+}
+
 export interface TranslationEngineState {
   status: TranslationStatus;
   activeCount: number;
+  /** In-flight page jobs with chapter + stage metadata (lets the reader tell
+   * foreground translation apart from background prefetch and OCR from
+   * bubble translation). */
+  activeJobs?: ActiveTranslationJob[];
   currentPageIndex?: number;
+  currentStage?: TranslationJobStage;
   ocrEngine?: 'mlKit' | 'ocrSpace' | 'cache';
   translateEngine?: 'googleGtx' | 'lingva' | 'pollinations' | 'customLlm' | 'cache';
   fallbackNotice?: string;
@@ -173,6 +188,7 @@ interface PreparedTranslationItem {
 class MangaTranslatorEngine {
   private activeControllers = new Map<string, AbortController>();
   private activeJobs = new Map<string, Promise<PageTranslationResult>>();
+  private activeJobInfo = new Map<string, ActiveTranslationJob>();
   private titleJobs = new Map<string, Promise<TitleTranslationResult>>();
   private activeTitleTranslations = 0;
   private titleQueue: Array<() => void> = [];
@@ -188,6 +204,7 @@ class MangaTranslatorEngine {
   private engineState: TranslationEngineState = {
     status: 'idle',
     activeCount: 0,
+    activeJobs: [],
   };
 
   /**
@@ -230,6 +247,7 @@ class MangaTranslatorEngine {
       ...this.engineState,
       ...patch,
       activeCount: this.activeJobs.size,
+      activeJobs: Array.from(this.activeJobInfo.values()),
     };
     this.currentStatus = this.engineState.status;
     this.statusListeners.forEach(listener => {
@@ -306,29 +324,87 @@ class MangaTranslatorEngine {
   }
 
   /**
-   * Cancel in-flight translation for a specific page
+   * Abort jobs matching a predicate and keep engine status/telemetry in sync.
+   * Cancelling must never leave the engine stuck in 'translating' (which the
+   * reader would otherwise render as a completed/green translation).
    */
-  public cancelPageTranslation(chapterId: string, pageIndex: number): void {
-    const jobKey = `${chapterId}_${pageIndex}`;
-    const controller = this.activeControllers.get(jobKey);
-    if (controller) {
+  private abortJobs(
+    shouldAbort: (jobKey: string, info: ActiveTranslationJob | undefined) => boolean,
+  ): boolean {
+    let abortedAny = false;
+    for (const [jobKey, controller] of Array.from(this.activeControllers.entries())) {
+      const info = this.activeJobInfo.get(jobKey);
+      if (!shouldAbort(jobKey, info)) continue;
       controller.abort();
       this.activeControllers.delete(jobKey);
+      this.activeJobs.delete(jobKey);
+      this.activeJobInfo.delete(jobKey);
+      abortedAny = true;
     }
-    this.activeJobs.delete(jobKey);
+    // Drop any orphaned bookkeeping (should not normally happen).
+    for (const jobKey of Array.from(this.activeJobs.keys())) {
+      if (!this.activeControllers.has(jobKey)) {
+        this.activeJobs.delete(jobKey);
+        this.activeJobInfo.delete(jobKey);
+        abortedAny = true;
+      }
+    }
+    if (abortedAny) {
+      const remainingJobs = Array.from(this.activeJobInfo.values());
+      if (remainingJobs.length === 0) {
+        this.emitEngineState({
+          status: 'idle',
+          currentPageIndex: undefined,
+          currentStage: undefined,
+          errorMessage: undefined,
+        });
+      } else {
+        const current = remainingJobs.find(
+          job => job.pageIndex === this.engineState.currentPageIndex,
+        ) || remainingJobs[0];
+        this.emitEngineState({
+          status: 'translating',
+          currentPageIndex: current.pageIndex,
+          currentStage: current.stage,
+        });
+      }
+    }
+    return abortedAny;
   }
 
   /**
-   * Cancel all in-flight translations for a chapter (e.g. chapter switch / unmount)
+   * Cancel in-flight translation for a specific page
+   */
+  public cancelPageTranslation(chapterId: string, pageIndex: number, imageUrl?: string): void {
+    const imageHash = imageUrl ? `_${hashString(imageUrl)}` : null;
+    this.abortJobs((jobKey, info) => {
+      if (imageHash && !jobKey.endsWith(imageHash)) return false;
+      return info
+        ? info.chapterId === chapterId && info.pageIndex === pageIndex
+        : jobKey.startsWith(`${chapterId}_${pageIndex}`);
+    });
+  }
+
+  /**
+   * Cancel all in-flight translations for a chapter (e.g. toggle OFF, chapter switch / unmount)
    */
   public cancelChapterTranslations(chapterId?: string): void {
-    for (const [jobKey, controller] of this.activeControllers.entries()) {
-      if (!chapterId || jobKey.startsWith(`${chapterId}_`)) {
-        controller.abort();
-        this.activeControllers.delete(jobKey);
-        this.activeJobs.delete(jobKey);
-      }
+    this.abortJobs((jobKey, info) => {
+      if (!chapterId) return true;
+      return info ? info.chapterId === chapterId : jobKey.startsWith(`${chapterId}_`);
+    });
+  }
+
+  /** Update the visible pipeline stage (OCR -> bubble translation) for a job. */
+  private updateJobStage(jobKey: string, stage: TranslationJobStage): void {
+    const info = this.activeJobInfo.get(jobKey);
+    if (!info || info.stage === stage) return;
+    this.activeJobInfo.set(jobKey, {...info, stage});
+    const patch: Partial<TranslationEngineState> = {};
+    if (this.engineState.currentPageIndex === info.pageIndex) {
+      patch.currentStage = stage;
     }
+    this.emitEngineState(patch);
   }
 
   /**
@@ -1691,6 +1767,7 @@ class MangaTranslatorEngine {
 
     const controller = new AbortController();
     this.activeControllers.set(jobKey, controller);
+    this.activeJobInfo.set(jobKey, {chapterId, pageIndex, stage: 'ocr'});
 
     const jobPromise = this.runPageTranslationJob(
       jobKey,
@@ -1708,6 +1785,7 @@ class MangaTranslatorEngine {
     this.emitEngineState({
       status: 'translating',
       currentPageIndex: pageIndex,
+      currentStage: 'ocr',
       errorMessage: undefined,
     });
 
@@ -1726,6 +1804,7 @@ class MangaTranslatorEngine {
     headers?: Record<string, string>,
   ): Promise<PageTranslationResult> {
     const startMs = Date.now();
+    let result: PageTranslationResult | null = null;
     try {
       // Let an in-progress scroll gesture settle briefly, but never stall OCR
       // for 300ms on every single page. Native OCR runs off the UI thread.
@@ -1784,7 +1863,9 @@ class MangaTranslatorEngine {
 
       if (ocrMeta.lines.length === 0) {
         const elapsedMs = Date.now() - startMs;
-        const emptyResult: PageTranslationResult = {
+        // A zero-line OCR result may be a recognition failure, not a blank
+        // page. Do not cache it; the next visit/retry gets a fresh OCR pass.
+        result = {
           chapterId,
           pageIndex,
           imageUrl,
@@ -1797,64 +1878,60 @@ class MangaTranslatorEngine {
           sourceLang: settingsStorage.getTranslationSourceLang(),
           targetLang: toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en'),
         };
-        // A zero-line OCR result may be a recognition failure, not a blank
-        // page. Do not cache it; the next visit/retry gets a fresh OCR pass.
-        return emptyResult;
-      }
+      } else {
+        const configuredSource = settingsStorage.getTranslationSourceLang();
+        const targetCode = toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en');
+        const clusteredBubbles = this.clusterLinesIntoSpeechBubbles(ocrMeta.lines);
+        // Filter out pure English bubbles before translating (bilingual/trilingual safe).
+        // If the target language is not English, English lines are translated too
+        // unless a line is already written in the target language.
+        const foreignBubbles = clusteredBubbles.filter(b => {
+          const analysis = analyzeText(b.text, configuredSource);
+          if (targetCode === 'en') return analysis.needsTranslation;
+          const detectedCode = analysis.language
+            ? toGoogleLangCode(analysis.language)
+            : analysis.isEnglish
+              ? 'en'
+              : 'auto';
+          if (detectedCode !== 'auto' && detectedCode === targetCode) return false;
+          return analysis.needsTranslation || analysis.isEnglish || analysis.isRomaji;
+        });
 
-      const configuredSource = settingsStorage.getTranslationSourceLang();
-      const targetCode = toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en');
-      const clusteredBubbles = this.clusterLinesIntoSpeechBubbles(ocrMeta.lines);
-      // Filter out pure English bubbles before translating (bilingual/trilingual safe).
-      // If the target language is not English, English lines are translated too
-      // unless a line is already written in the target language.
-      const foreignBubbles = clusteredBubbles.filter(b => {
-        const analysis = analyzeText(b.text, configuredSource);
-        if (targetCode === 'en') return analysis.needsTranslation;
-        const detectedCode = analysis.language
-          ? toGoogleLangCode(analysis.language)
-          : analysis.isEnglish
-            ? 'en'
-            : 'auto';
-        if (detectedCode !== 'auto' && detectedCode === targetCode) return false;
-        return analysis.needsTranslation || analysis.isEnglish || analysis.isRomaji;
-      });
+        if (foreignBubbles.length === 0) {
+          const elapsedMs = Date.now() - startMs;
+          const emptyResult: PageTranslationResult = {
+            chapterId,
+            pageIndex,
+            imageUrl,
+            bubbles: [],
+            timestamp: Date.now(),
+            status: 'empty',
+            ocrEngine: ocrMeta.ocrEngine,
+            fallbackNotice: ocrMeta.fallbackNotice,
+            elapsedMs,
+            sourceLang: configuredSource,
+            targetLang: toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en'),
+          };
+          // OCR found text, but every line is already in the target language
+          // (or is non-translatable SFX); this is a stable, cacheable result.
+          this.savePageTranslation(emptyResult);
+          result = emptyResult;
+        } else {
+          // Stage 2: Fast Multi-Language Translation Pipeline
+          this.updateJobStage(jobKey, 'translating');
+          const translatedItems = await this.translateBubblesUncensored(
+            foreignBubbles,
+            controller.signal,
+            configuredSource,
+          );
 
-      if (foreignBubbles.length === 0) {
-        const elapsedMs = Date.now() - startMs;
-        const emptyResult: PageTranslationResult = {
-          chapterId,
-          pageIndex,
-          imageUrl,
-          bubbles: [],
-          timestamp: Date.now(),
-          status: 'empty',
-          ocrEngine: ocrMeta.ocrEngine,
-          fallbackNotice: ocrMeta.fallbackNotice,
-          elapsedMs,
-          sourceLang: configuredSource,
-          targetLang: toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en'),
-        };
-        // OCR found text, but every line is already in the target language
-        // (or is non-translatable SFX); this is a stable, cacheable result.
-        this.savePageTranslation(emptyResult);
-        return emptyResult;
-      }
+          if (controller.signal.aborted) {
+            throw new Error('Translation aborted');
+          }
 
-      // Stage 2: Fast Multi-Language Translation Pipeline
-      const translatedItems = await this.translateBubblesUncensored(
-        foreignBubbles,
-        controller.signal,
-        configuredSource,
-      );
-
-      if (controller.signal.aborted) {
-        throw new Error('Translation aborted');
-      }
-
-      const bubbles: TranslatedBubble[] = [];
-      let failedCount = 0;
-      let usedTranslateEngine: PageTranslationResult['translateEngine'] = 'googleGtx';
+          const bubbles: TranslatedBubble[] = [];
+          let failedCount = 0;
+          let usedTranslateEngine: PageTranslationResult['translateEngine'] = 'googleGtx';
 
       foreignBubbles.forEach((raw, idx) => {
         const item = translatedItems[idx];
@@ -1895,86 +1972,106 @@ class MangaTranslatorEngine {
         });
       });
 
-      // If ALL foreign bubbles failed due to translation API errors, DO NOT cache 'empty'!
-      if (bubbles.length === 0 && failedCount > 0 && failedCount === foreignBubbles.length) {
-        throw new Error('All translation APIs failed or timed out');
-      }
+          // If ALL foreign bubbles failed due to translation API errors, DO NOT cache 'empty'!
+          if (bubbles.length === 0 && failedCount > 0 && failedCount === foreignBubbles.length) {
+            throw new Error('All translation APIs failed or timed out');
+          }
 
-      const elapsedMs = Date.now() - startMs;
-      const finalResult: PageTranslationResult = {
-        chapterId,
-        pageIndex,
-        imageUrl,
-        bubbles,
-        timestamp: Date.now(),
-        status: bubbles.length > 0 ? 'translated' : 'empty',
-        ocrEngine: ocrMeta.ocrEngine,
-        translateEngine: usedTranslateEngine,
-        fallbackNotice: ocrMeta.fallbackNotice,
-        elapsedMs,
-        sourceLang: configuredSource,
-        targetLang: toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en'),
-      };
+          const elapsedMs = Date.now() - startMs;
+          const finalResult: PageTranslationResult = {
+            chapterId,
+            pageIndex,
+            imageUrl,
+            bubbles,
+            timestamp: Date.now(),
+            status: bubbles.length > 0 ? 'translated' : 'empty',
+            ocrEngine: ocrMeta.ocrEngine,
+            translateEngine: usedTranslateEngine,
+            fallbackNotice: ocrMeta.fallbackNotice,
+            elapsedMs,
+            sourceLang: configuredSource,
+            targetLang: toGoogleLangCode(settingsStorage.getTranslationTargetLang() || 'en'),
+          };
 
-      // Stage 3: Cache valid result in MMKV for 0ms future visits. A page
-      // with any failed bubble is returned to the UI but not cached, so the
-      // missing bubbles are retried on the next visit instead of staying
-      // permanently absent.
-      if (failedCount === 0 && (bubbles.length > 0 || ocrMeta.lines.length > 0)) {
-        this.savePageTranslation(finalResult);
+          // Stage 3: Cache valid result in MMKV for 0ms future visits. A page
+          // with any failed bubble is returned to the UI but not cached, so the
+          // missing bubbles are retried on the next visit instead of staying
+          // permanently absent.
+          if (failedCount === 0 && (bubbles.length > 0 || ocrMeta.lines.length > 0)) {
+            this.savePageTranslation(finalResult);
+          }
+          result = finalResult;
+        }
       }
-      this.emitEngineState({
-        status: this.activeJobs.size > 1 ? 'translating' : 'translated',
-        currentPageIndex: pageIndex,
-        ocrEngine: ocrMeta.ocrEngine,
-        translateEngine: usedTranslateEngine,
-        fallbackNotice: ocrMeta.fallbackNotice,
-        lastElapsedMs: elapsedMs,
-        errorMessage: undefined,
-      });
-      return finalResult;
     } catch (error: any) {
+      const elapsedMs = Date.now() - startMs;
       if (controller.signal.aborted) {
-        return {
+        result = {
           chapterId,
           pageIndex,
           imageUrl,
           bubbles: [],
           timestamp: Date.now(),
           status: 'empty',
+          elapsedMs,
+          aborted: true,
+        };
+      } else {
+        const msg = error?.message || 'Translation failed';
+        result = {
+          chapterId,
+          pageIndex,
+          imageUrl,
+          bubbles: [],
+          timestamp: Date.now(),
+          status: 'error',
+          errorMessage: msg,
+          elapsedMs,
         };
       }
-
-      const msg = error?.message || 'Translation failed';
-      this.emitEngineState({
-        status: 'error',
-        currentPageIndex: pageIndex,
-        errorMessage: msg,
-        lastElapsedMs: Date.now() - startMs,
-      });
-      return {
-        chapterId,
-        pageIndex,
-        imageUrl,
-        bubbles: [],
-        timestamp: Date.now(),
-        status: 'error',
-        errorMessage: msg,
-      };
     } finally {
-      if (this.activeControllers.get(jobKey) === controller) {
+      const finalResult = result;
+      const ownsJob = this.activeControllers.get(jobKey) === controller;
+      if (ownsJob) {
         this.activeControllers.delete(jobKey);
-      }
-      if (this.activeJobs.has(jobKey)) {
         this.activeJobs.delete(jobKey);
+        this.activeJobInfo.delete(jobKey);
       }
-      // Re-sync activeCount / status after cleanup
-      if (this.activeJobs.size === 0 && this.engineState.status === 'translating') {
-        this.emitEngineState({status: 'translated'});
-      } else {
-        this.emitEngineState({});
+
+      if (ownsJob && finalResult) {
+        const remaining = this.activeJobs.size;
+        if (controller.signal.aborted) {
+          // Cancellation state is emitted by abortJobs(); this branch only
+          // handles a direct abort and must never report 'translated'.
+          this.emitEngineState({
+            status: remaining > 0 ? 'translating' : 'idle',
+            currentPageIndex: remaining > 0 ? this.engineState.currentPageIndex : undefined,
+            currentStage: remaining > 0 ? this.engineState.currentStage : undefined,
+            ...(remaining === 0 ? {errorMessage: undefined} : {}),
+          });
+        } else if (finalResult.status === 'error') {
+          this.emitEngineState({
+            status: remaining > 0 ? 'translating' : 'error',
+            currentPageIndex: remaining > 0 ? this.engineState.currentPageIndex : pageIndex,
+            currentStage: remaining > 0 ? this.engineState.currentStage : undefined,
+            errorMessage: finalResult.errorMessage || 'Translation failed',
+            lastElapsedMs: finalResult.elapsedMs ?? Date.now() - startMs,
+          });
+        } else {
+          this.emitEngineState({
+            status: remaining > 0 ? 'translating' : 'translated',
+            currentPageIndex: remaining > 0 ? this.engineState.currentPageIndex : pageIndex,
+            currentStage: remaining > 0 ? this.engineState.currentStage : undefined,
+            ocrEngine: finalResult.ocrEngine,
+            translateEngine: finalResult.translateEngine,
+            fallbackNotice: finalResult.fallbackNotice,
+            lastElapsedMs: finalResult.elapsedMs ?? Date.now() - startMs,
+            errorMessage: remaining > 0 ? this.engineState.errorMessage : undefined,
+          });
+        }
       }
     }
+    return result as PageTranslationResult;
   }
 }
 

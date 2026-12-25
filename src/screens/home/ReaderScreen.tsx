@@ -5,7 +5,6 @@ import {
   BackHandler,
   StatusBar,
   StyleSheet,
-  ToastAndroid,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -74,10 +73,15 @@ import {
   mangaTranslatorEngine,
   type PageTranslationResult,
   type TranslationEngineState,
-  type TranslationStatus,
 } from '../../lib/translator/mangaTranslatorEngine';
+import {deriveTranslationUiState} from '../../lib/translator/translationUi';
 import {needsTitleTranslation} from '../../lib/translator/titleTranslator';
 import {TranslationPrefetcher} from '../../lib/translator/translationPrefetcher';
+import {
+  ReaderToast,
+  type ReaderToastPayload,
+  type ReaderToastTone,
+} from '../../components/reader/ReaderToast';
 import {isTV} from '../../lib/tv';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Player'>;
@@ -98,6 +102,17 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   // useWindowDimensions — but without this the screen would not re-render
   // when the window size changes.
   useWindowDimensions();
+
+  // Compact in-reader toast pill (replaces oversized Android system toasts).
+  const [readerToast, setReaderToast] = useState<ReaderToastPayload | null>(null);
+  const toastIdRef = useRef(0);
+  const showReaderToast = useCallback(
+    (text: string, tone: ReaderToastTone = 'info', durationMs?: number) => {
+      toastIdRef.current += 1;
+      setReaderToast({id: toastIdRef.current, text, tone, durationMs});
+    },
+    [],
+  );
 
   const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(linkIndex);
   const [currentPageIndex, setCurrentPageIndex] = useState<number>(() => {
@@ -137,15 +152,15 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   const handleToggleIncognito = useCallback(() => {
     setIsIncognito(prev => {
       const next = !prev;
-      ToastAndroid.show(
+      showReaderToast(
         next
-          ? 'Ghost / Incognito Mode ON: History & progress paused'
-          : 'Incognito Mode OFF: Reading progress active',
-        ToastAndroid.SHORT,
+          ? 'Incognito ON · history & progress paused'
+          : 'Incognito OFF · reading progress active',
+        'info',
       );
       return next;
     });
-  }, []);
+  }, [showReaderToast]);
 
   // Android FLAG_SECURE App Masking in Reader & Incognito mode
   useEffect(() => {
@@ -265,7 +280,6 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   const [translateEnabled, setTranslateEnabled] = useState<boolean>(
     () => (settings.liveTranslateEnabled ?? false) || (isForeignComic && autoStartTranslator),
   );
-  const [translationStatus, setTranslationStatus] = useState<TranslationStatus>('idle');
   const [translationEngineState, setTranslationEngineState] = useState<TranslationEngineState>(() =>
     mangaTranslatorEngine.getEngineState(),
   );
@@ -287,6 +301,9 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     (pageIdx: number, forceRetry?: boolean) => Promise<void>
   >(async () => {});
   const autoRetriedErrorKeysRef = useRef<Set<string>>(new Set());
+  // Dedupe side effects when prefetch and the foreground effect await the
+  // same in-flight engine job (prevents double toast/retry on one failure).
+  const handledErrorResultsRef = useRef<WeakSet<PageTranslationResult>>(new WeakSet());
   const prefetcherRef = useRef<TranslationPrefetcher | null>(null);
   if (!prefetcherRef.current) {
     prefetcherRef.current = new TranslationPrefetcher({
@@ -300,15 +317,14 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   }
 
   useEffect(() => {
-    return mangaTranslatorEngine.subscribeEngineState((state) => {
-      setTranslationStatus(state.status);
+    return mangaTranslatorEngine.subscribeEngineState(state => {
       setTranslationEngineState(state);
       if (state.fallbackNotice && !shownFallbackNoticesRef.current.has(state.fallbackNotice)) {
         shownFallbackNoticesRef.current.add(state.fallbackNotice);
-        ToastAndroid.show(state.fallbackNotice, ToastAndroid.LONG);
+        showReaderToast(state.fallbackNotice, 'warn', 2400);
       }
     });
-  }, []);
+  }, [showReaderToast]);
 
   // Reload persistent settings on focus (preserving portrait start & auto-translate for foreign comics only when auto-start is enabled)
   useFocusEffect(
@@ -361,6 +377,47 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   const chapterLinkRef = useRef(chapterLink);
   chapterLinkRef.current = chapterLink;
   const chapterTitle = currentChapter?.title || secondaryTitle || `Chapter ${currentChapterIndex + 1}`;
+
+  // Derived translation button + bubble state: OFF always renders neutral,
+  // regardless of stale engine telemetry left by an earlier translation.
+  const translationUi = useMemo(
+    () =>
+      deriveTranslationUiState({
+        enabled: translateEnabled,
+        pagesCount: pages.length,
+        loadingPages,
+        currentPageIndex,
+        chapterId: chapterLink,
+        pageTranslations,
+        engineState: translationEngineState,
+      }),
+    [
+      translateEnabled,
+      pages.length,
+      loadingPages,
+      currentPageIndex,
+      chapterLink,
+      pageTranslations,
+      translationEngineState,
+    ],
+  );
+
+  // Hold the HUD open while translation is actively running or failed so the
+  // progress bubble / retry action stay visible; auto-hide resumes afterwards.
+  const translationUiRef = useRef(translationUi);
+  translationUiRef.current = translationUi;
+
+  // Any path that turns translation OFF (toggle, settings focus, auto-start
+  // change) must cancel in-flight chapter jobs and pending prefetches so they
+  // cannot keep running/emitting a green "translated" state in the background.
+  useEffect(() => {
+    if (translateEnabled) return;
+    prefetcherRef.current?.reset();
+    const activeChapter = chapterLinkRef.current;
+    if (activeChapter) {
+      mangaTranslatorEngine.cancelChapterTranslations(activeChapter);
+    }
+  }, [translateEnabled]);
 
   // Reset load progress when the chapter (or a manual reload) changes.
   useEffect(() => {
@@ -454,6 +511,18 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     clearAutoHideTimer();
     if (!settingsSheetVisible) {
       autoHideTimerRef.current = setTimeout(() => {
+        autoHideTimerRef.current = null;
+        const ui = translationUiRef.current;
+        if (
+          ui.enabled &&
+          (ui.phase === 'starting' ||
+            ui.phase === 'processing' ||
+            ui.phase === 'translating' ||
+            ui.phase === 'failed')
+        ) {
+          // Do not hide the translate progress bubble / retry while it matters.
+          return;
+        }
         setHudVisible(false);
       }, 3500);
     }
@@ -466,7 +535,14 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       clearAutoHideTimer();
     }
     return () => clearAutoHideTimer();
-  }, [hudVisible, settingsSheetVisible, resetAutoHideTimer, clearAutoHideTimer]);
+  }, [
+    hudVisible,
+    settingsSheetVisible,
+    translationUi.phase,
+    translateEnabled,
+    resetAutoHideTimer,
+    clearAutoHideTimer,
+  ]);
 
   // Center Tap Isolation: ONLY toggles HUD visibility
   const handleToggleHUD = useCallback(() => {
@@ -952,25 +1028,51 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
           page.headers,
         );
         if (result) {
-          // Ignore late results from an old chapter or old language config.
+          // Ignore cancelled jobs and late results from an old chapter/config.
+          if (result.aborted) return;
           if (chapterLinkRef.current !== chapterLink) return;
           const currentConfig = `${settingsStorage.getTranslationTargetLang()}|${settingsStorage.getTranslationSourceLang()}`;
           if (currentConfig !== requestConfig) return;
           setPageTranslations(prev => ({...prev, [pageIdx]: result}));
-          if (result.status === 'error' && pageIdx === currentPageIndexRef.current) {
-            const now = Date.now();
-            if (forceRetry || now - lastErrorToastAtRef.current > 15000) {
-              lastErrorToastAtRef.current = now;
-              ToastAndroid.show(
-                `Translation failed: ${result.errorMessage || 'Unknown error'}`,
-                ToastAndroid.LONG,
-              );
+          if (
+            result.status === 'error' &&
+            pageIdx === currentPageIndexRef.current &&
+            !handledErrorResultsRef.current.has(result)
+          ) {
+            handledErrorResultsRef.current.add(result);
+            const autoKey = `${chapterLink}|${requestConfig}|${pageIdx}`;
+            if (
+              !forceRetry &&
+              translateEnabledRef.current &&
+              !autoRetriedErrorKeysRef.current.has(autoKey)
+            ) {
+              // Transient failure on the page the user is reading: retry once
+              // automatically (prefetch failures still wait until the page is reached).
+              autoRetriedErrorKeysRef.current.add(autoKey);
+              setTimeout(() => {
+                if (
+                  translateEnabledRef.current &&
+                  chapterLinkRef.current === chapterLink &&
+                  currentPageIndexRef.current === pageIdx
+                ) {
+                  triggerPageTranslationRef.current(pageIdx, true);
+                }
+              }, 0);
+            } else {
+              const now = Date.now();
+              if (
+                translateEnabledRef.current &&
+                (forceRetry || now - lastErrorToastAtRef.current > 15000)
+              ) {
+                lastErrorToastAtRef.current = now;
+                showReaderToast('Translation failed · tap Retry', 'error', 2200);
+              }
             }
           }
         }
       } catch {}
     },
-    [pages, chapterLink, primaryTitle, secondaryTitle],
+    [pages, chapterLink, primaryTitle, secondaryTitle, showReaderToast],
   );
   triggerPageTranslationRef.current = triggerPageTranslation;
 
@@ -1029,22 +1131,30 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
   // Toggle Live Translate
   const handleToggleTranslate = useCallback(() => {
     userToggledTranslateRef.current = true;
-    setTranslateEnabled(prev => {
-      const next = !prev;
-      setSettings(s => {
-        const updated = {...s, liveTranslateEnabled: next};
-        saveStoredReaderSettings(updated);
-        return updated;
-      });
-      ToastAndroid.show(
-        next ? 'Live Manga Translation ON [A/文]' : 'Live Manga Translation OFF',
-        ToastAndroid.SHORT,
-      );
-      return next;
+    const next = !translateEnabledRef.current;
+    // Update the ref immediately so the prefetcher stops scheduling the next
+    // page even before React re-renders.
+    translateEnabledRef.current = next;
+    setTranslateEnabled(next);
+    setSettings(s => {
+      const updated = {...s, liveTranslateEnabled: next};
+      saveStoredReaderSettings(updated);
+      return updated;
     });
-  }, []);
+    if (!next) {
+      prefetcherRef.current?.reset();
+      const activeChapter = chapterLinkRef.current;
+      if (activeChapter) {
+        mangaTranslatorEngine.cancelChapterTranslations(activeChapter);
+      }
+    }
+    showReaderToast(
+      next ? 'Live translation ON' : 'Live translation OFF',
+      next ? 'success' : 'info',
+    );
+  }, [showReaderToast]);
 
-  // Retry translation for current page
+  // Retry translation for a page (bubble Retry, per-page error pill or bubble menu)
   const handleRetryTranslation = useCallback(
     (pageIdx: number) => {
       if (!chapterLink) return;
@@ -1054,32 +1164,39 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         delete copy[pageIdx];
         return copy;
       });
-      triggerPageTranslation(pageIdx, true);
+      const job = triggerPageTranslation(pageIdx, true);
+      if (pageIdx === currentPageIndexRef.current && translateEnabledRef.current) {
+        prefetcherRef.current?.setWindow(currentPageIndexRef.current, pages.length, job);
+      }
     },
-    [chapterLink, triggerPageTranslation],
+    [chapterLink, pages, triggerPageTranslation],
   );
+
+  const handleRetryCurrentPage = useCallback(() => {
+    handleRetryTranslation(currentPageIndex);
+  }, [handleRetryTranslation, currentPageIndex]);
 
   // Navigate to Next Chapter in story
   const handleNextChapter = useCallback(() => {
     if (hasChronologicalNext) {
-      ToastAndroid.show('Loading Next Chapter...', ToastAndroid.SHORT);
+      showReaderToast('Loading next chapter…', 'info');
       setCurrentChapterIndex(chronologicalNextIndex);
       setCurrentPageIndex(0);
     } else {
-      ToastAndroid.show('You reached the latest chapter!', ToastAndroid.SHORT);
+      showReaderToast('You reached the latest chapter', 'info');
     }
-  }, [hasChronologicalNext, chronologicalNextIndex]);
+  }, [hasChronologicalNext, chronologicalNextIndex, showReaderToast]);
 
   // Navigate to Prev Chapter in story
   const handlePrevChapter = useCallback(() => {
     if (hasChronologicalPrev) {
-      ToastAndroid.show('Loading Previous Chapter...', ToastAndroid.SHORT);
+      showReaderToast('Loading previous chapter…', 'info');
       setCurrentChapterIndex(chronologicalPrevIndex);
       setCurrentPageIndex(0);
     } else {
-      ToastAndroid.show('You are at the first chapter!', ToastAndroid.SHORT);
+      showReaderToast('You are at the first chapter', 'info');
     }
-  }, [hasChronologicalPrev, chronologicalPrevIndex]);
+  }, [hasChronologicalPrev, chronologicalPrevIndex, showReaderToast]);
 
   // Select Chapter from Dropdown Modal
   const handleSelectChapter = useCallback((index: number) => {
@@ -1118,25 +1235,25 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       }
     }
 
-    ToastAndroid.show(
+    showReaderToast(
       nextMode === 'webtoon'
-        ? 'Reading Mode: Continuous Webtoon'
-        : 'Reading Mode: Page by Page',
-      ToastAndroid.SHORT,
+        ? 'Reading mode: Continuous'
+        : 'Reading mode: Page by Page',
+      'info',
     );
-  }, [settings.readingMode, infoUrl, chapterLink]);
+  }, [settings.readingMode, infoUrl, chapterLink, showReaderToast]);
 
   // Quick Tools: Jump to First Page
   const handleJumpToFirstPage = useCallback(() => {
     handlePageSliderCommit(0);
-    ToastAndroid.show('Jumped to Page 1', ToastAndroid.SHORT);
-  }, [handlePageSliderCommit]);
+    showReaderToast('Jumped to page 1', 'info');
+  }, [handlePageSliderCommit, showReaderToast]);
 
   // Quick Tools: Reload Current Page
   const handleReloadCurrentPage = useCallback(() => {
     setReloadKey(k => k + 1);
-    ToastAndroid.show('Reloading Page...', ToastAndroid.SHORT);
-  }, []);
+    showReaderToast('Reloading page…', 'info');
+  }, [showReaderToast]);
 
   // Quick Tools: Download Current Chapter
   const handleDownloadChapter = useCallback(() => {
@@ -1157,7 +1274,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
       background: poster?.background,
       deleteDownload: () => {},
     }).catch(() => {});
-    ToastAndroid.show('Downloading Chapter for offline reading...', ToastAndroid.SHORT);
+    showReaderToast('Downloading chapter for offline reading…', 'info');
   }, [
     chapterLink,
     primaryTitle,
@@ -1167,6 +1284,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     infoUrl,
     providerValue,
     poster,
+    showReaderToast,
   ]);
 
   // Toggle Screen Orientation: strictly between PORTRAIT and LANDSCAPE
@@ -1176,11 +1294,11 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
     if (nextOrientation === 'landscape') {
       Orientation.lockToLandscape();
       navigation.setOptions({orientation: 'landscape'});
-      ToastAndroid.show('Orientation: Landscape', ToastAndroid.SHORT);
+      showReaderToast('Orientation: Landscape', 'info');
     } else {
       Orientation.lockToPortrait();
       navigation.setOptions({orientation: 'portrait'});
-      ToastAndroid.show('Orientation: Portrait', ToastAndroid.SHORT);
+      showReaderToast('Orientation: Portrait', 'info');
     }
     setSettings(prev => {
       const updated = {...prev, orientationMode: nextOrientation};
@@ -1197,7 +1315,7 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         });
       }
     }
-  }, [settings.orientationMode, navigation, infoUrl, chapterLink]);
+  }, [settings.orientationMode, navigation, infoUrl, chapterLink, showReaderToast]);
 
   // Toggle Interaction Mode:
   // Continuous (webtoon): cycles 'scroll' <-> 'one_tap'
@@ -1211,9 +1329,9 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         saveStoredReaderSettings(u);
         return u;
       });
-      ToastAndroid.show(
-        next === 'scroll' ? 'Scroll Mode (Free flick & drag)' : 'One-Tap Mode (Tap edges to scroll)',
-        ToastAndroid.SHORT,
+      showReaderToast(
+        next === 'scroll' ? 'Scroll mode · free flick & drag' : 'One-tap mode · tap edges to scroll',
+        'info',
       );
     } else {
       const next: InteractionMode = interactionMode === 'swipe' ? 'one_tap' : 'swipe';
@@ -1223,25 +1341,25 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         saveStoredReaderSettings(u);
         return u;
       });
-      ToastAndroid.show(
-        next === 'swipe' ? 'Swipe Mode (Natural swipe turn)' : 'One-Tap Mode (Tap edges to turn)',
-        ToastAndroid.SHORT,
+      showReaderToast(
+        next === 'swipe' ? 'Swipe mode · natural page turn' : 'One-tap mode · tap edges to turn',
+        'info',
       );
     }
-  }, [settings.readingMode, interactionMode]);
+  }, [settings.readingMode, interactionMode, showReaderToast]);
 
   // Toggle Quality (Original vs Compressed / Data Saver)
   const handleToggleQuality = useCallback(() => {
     setQuality(q => {
       const next = q === 'original' ? 'compressed' : 'original';
       settingsStorage.setImageQuality(next === 'compressed' ? 'dataSaver' : 'raw');
-      ToastAndroid.show(
-        next === 'compressed' ? 'Switched to Compressed (Data Saver)' : 'Switched to Original Quality',
-        ToastAndroid.SHORT,
+      showReaderToast(
+        next === 'compressed' ? 'Switched to compressed (data saver)' : 'Switched to original quality',
+        'info',
       );
       return next;
     });
-  }, []);
+  }, [showReaderToast]);
 
   // Safe top-bar Back: lock portrait on mobile before popping so there is no landscape flash
   const handleGoBack = useCallback(() => {
@@ -1488,11 +1606,11 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         theme={settings.theme}
         turboBadgeText={turboStats.statusText}
         translateEnabled={translateEnabled}
-        translationStatus={translationStatus}
-        translationEngineState={translationEngineState}
+        translationUi={translationUi}
         zoomScale={settings.zoomScale}
         onZoomChange={handleZoomChange}
         onToggleTranslate={settingsStorage.isLiveTranslatorButtonEnabled() ? handleToggleTranslate : undefined}
+        onRetryCurrentPage={handleRetryCurrentPage}
         onBack={handleGoBack}
         onSelectChapter={handleSelectChapter}
         onPrevChapter={handlePrevChapter}
@@ -1511,6 +1629,9 @@ export const ReaderScreen: React.FC<Props> = ({route, navigation}) => {
         incognitoEnabled={isIncognito}
         onToggleIncognito={handleToggleIncognito}
       />
+
+      {/* Compact in-reader toast pill (translation notices, mode changes, etc.) */}
+      <ReaderToast toast={readerToast} bottomOffset={hudVisible ? 168 : 28} />
 
       {/* Reader Settings Bottom Sheet */}
       <ReaderSettingsSheet

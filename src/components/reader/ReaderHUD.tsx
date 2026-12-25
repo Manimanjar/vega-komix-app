@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Modal,
   Pressable,
@@ -22,9 +23,18 @@ import type {
   ScreenOrientationMode,
 } from './types';
 import type {
+  PageTranslationResult,
   TranslationEngineState,
   TranslationStatus,
 } from '../../lib/translator/mangaTranslatorEngine';
+import {
+  deriveTranslationUiState,
+  type TranslationUiState,
+} from '../../lib/translator/translationUi';
+import {
+  TRANSLATION_TONE_COLORS,
+  TranslationStatusBubble,
+} from './TranslationStatusBubble';
 import {useTranslatedTitle} from '../../lib/translator/useTranslatedTitle';
 
 interface ReaderHUDProps {
@@ -44,7 +54,10 @@ interface ReaderHUDProps {
   translateEnabled?: boolean;
   translationStatus?: TranslationStatus;
   translationEngineState?: TranslationEngineState;
+  /** Fully derived translation UI state from the reader (preferred). */
+  translationUi?: TranslationUiState;
   onToggleTranslate?: () => void;
+  onRetryCurrentPage?: () => void;
   incognitoEnabled?: boolean;
   onToggleIncognito?: () => void;
   onBack: () => void;
@@ -80,7 +93,9 @@ export const ReaderHUD: React.FC<ReaderHUDProps> = ({
   translateEnabled = false,
   translationStatus = 'idle',
   translationEngineState,
+  translationUi,
   onToggleTranslate,
+  onRetryCurrentPage,
   incognitoEnabled = false,
   onToggleIncognito,
   onBack,
@@ -175,6 +190,59 @@ export const ReaderHUD: React.FC<ReaderHUDProps> = ({
 
   const isWebtoon = readingMode === 'webtoon';
   const isLandscape = orientationMode === 'landscape';
+
+  // Prefer the fully derived state from the reader. The legacy props fallback
+  // keeps ReaderHUD self-contained for any other caller: OFF always wins over
+  // stale engine status so a green/error badge can never leak into OFF mode.
+  const ui: TranslationUiState = translationUi ?? (() => {
+    const legacyTranslations: Record<number, PageTranslationResult> = {};
+    if (translateEnabled && translationStatus === 'error') {
+      legacyTranslations[currentPage] = {
+        chapterId: '',
+        pageIndex: currentPage,
+        bubbles: [],
+        timestamp: 0,
+        status: 'error',
+        errorMessage: translationEngineState?.errorMessage || 'Translation failed',
+      };
+    } else if (translateEnabled && translationStatus === 'translated') {
+      legacyTranslations[currentPage] = {
+        chapterId: '',
+        pageIndex: currentPage,
+        bubbles: [],
+        timestamp: 0,
+        status: 'translated',
+      };
+    }
+    let legacyEngine = translationEngineState;
+    if (
+      translateEnabled &&
+      translationStatus === 'translating' &&
+      !(legacyEngine?.activeJobs?.length)
+    ) {
+      legacyEngine = {
+        ...(legacyEngine || {status: 'translating', activeCount: 0}),
+        status: 'translating',
+        activeCount: Math.max(1, legacyEngine?.activeCount || 0),
+        activeJobs: [
+          {
+            chapterId: '',
+            pageIndex: currentPage,
+            stage: legacyEngine?.currentStage || 'ocr',
+          },
+        ],
+      };
+    }
+    return deriveTranslationUiState({
+      enabled: translateEnabled,
+      pagesCount: Math.max(totalPages, currentPage + 1),
+      loadingPages: totalPages === 0,
+      currentPageIndex: currentPage,
+      chapterId: '',
+      pageTranslations: legacyTranslations,
+      engineState: legacyEngine,
+    });
+  })();
 
   // Navigation mode labels & icons
   let navModeLabel = 'Scroll';
@@ -274,65 +342,52 @@ export const ReaderHUD: React.FC<ReaderHUDProps> = ({
               </AppText>
             </PressScale>
 
-            {/* Live Translate [A/文] Pill */}
-            {onToggleTranslate && (
-              <PressScale
-                onPress={onToggleTranslate}
-                style={[
-                  styles.translatePill,
-                  {
-                    borderColor: translateEnabled ? '#7C4DFF' : 'rgba(255, 255, 255, 0.15)',
-                    backgroundColor: translateEnabled
-                      ? 'rgba(124, 77, 255, 0.22)'
-                      : 'rgba(255, 255, 255, 0.08)',
-                  },
-                ]}
-                accessibilityLabel={`Live Translate: ${translateEnabled ? 'ON' : 'OFF'}`}>
-                <View
-                  style={[
-                    styles.statusDot,
-                    {
-                      backgroundColor:
-                        translationStatus === 'translating'
-                          ? '#FFD600'
-                          : translationStatus === 'translated'
-                          ? '#00E676'
-                          : translationStatus === 'error'
-                          ? '#FF5252'
-                          : '#888888',
-                    },
-                  ]}
-                />
-                <AppText
-                  role="labelSmall"
-                  style={{
-                    color:
-                      translationStatus === 'error'
-                        ? '#FF8A80'
-                        : translateEnabled
-                        ? '#B388FF'
-                        : '#FFFFFF',
-                    fontWeight: '800',
-                    fontSize: 11,
-                  }}>
-                  {translationStatus === 'translating'
-                    ? 'A/文...'
-                    : !translateEnabled
-                    ? 'A/文'
-                    : translationStatus === 'error'
-                    ? 'A/文 ERR'
-                    : translationEngineState?.ocrEngine === 'ocrSpace'
-                    ? 'A/文 OCR'
-                    : translationEngineState?.translateEngine === 'lingva'
-                    ? 'A/文 LG'
-                    : translationEngineState?.translateEngine === 'customLlm'
-                    ? 'A/文 LLM'
-                    : translationEngineState?.ocrEngine === 'mlKit'
-                    ? 'A/文 ML'
-                    : 'A/文'}
-                </AppText>
-              </PressScale>
-            )}
+            {/* Live Translate Pill: state first (OFF/ON/START/OCR/%/FAIL/DONE),
+                with a compact speech-bubble under it for progress + stats. */}
+            {onToggleTranslate && (() => {
+              const toneColors = TRANSLATION_TONE_COLORS[ui.tone];
+              return (
+                <View style={styles.translateSlot}>
+                  <PressScale
+                    onPress={onToggleTranslate}
+                    style={[
+                      styles.translatePill,
+                      {
+                        borderColor: toneColors.border,
+                        backgroundColor: toneColors.pillBg,
+                      },
+                    ]}
+                    accessibilityLabel={
+                      ui.enabled
+                        ? `Live Translate on: ${ui.phase}, ${ui.percent} percent`
+                        : 'Live Translate off'
+                    }>
+                    {ui.pillIcon === 'spinner' ? (
+                      <ActivityIndicator size={11} color={toneColors.accent} />
+                    ) : (
+                      <MaterialCommunityIcons
+                        name={ui.pillIcon as any}
+                        size={14}
+                        color={toneColors.accent}
+                      />
+                    )}
+                    <AppText
+                      role="labelSmall"
+                      style={{
+                        color: toneColors.accent,
+                        fontWeight: '800',
+                        fontSize: 11,
+                      }}>
+                      {ui.pillLabel}
+                    </AppText>
+                  </PressScale>
+                  <TranslationStatusBubble
+                    ui={ui}
+                    onRetry={onRetryCurrentPage}
+                  />
+                </View>
+              );
+            })()}
 
             {/* 1-Tap Incognito / Ghost Reading Mode Toggle */}
             {onToggleIncognito && (
@@ -703,14 +758,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
   },
+  translateSlot: {
+    position: 'relative',
+    zIndex: 40,
+    overflow: 'visible',
+  },
   translatePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 9,
+    justifyContent: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
     paddingVertical: 6,
     borderRadius: 16,
     borderWidth: 1,
+    minWidth: 58,
   },
   statusDot: {
     width: 6,
